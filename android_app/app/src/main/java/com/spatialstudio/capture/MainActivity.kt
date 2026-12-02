@@ -26,6 +26,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
@@ -112,14 +113,15 @@ class MainActivity : ComponentActivity() {
             .start()
     }
 
-    private val permLauncher =
+    private val cameraPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
-                startCamera()
+                startCameraPreview()
             } else {
                 statusShort = "无权限"
                 renderState()
                 tvHint.text = "没有相机权限：设置 → 应用 → Spatial Capture → 权限 → 相机 里打开"
+                Toast.makeText(this, "请授予相机权限以扫描房间和二维码", Toast.LENGTH_LONG).show()
             }
         }
 
@@ -154,13 +156,12 @@ class MainActivity : ComponentActivity() {
 
         engine = CameraEngine(this)
 
-        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            startCamera()
+        // 一进页面就申请权限：授权立刻把相机绑到 preview_view，不等任何网络状态
+        if (hasCameraPermission()) {
+            startCameraPreview()
         } else {
             tvConn.text = "待授权"
-            permLauncher.launch(Manifest.permission.CAMERA)
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
 
         // 深链 spatialcapture://pair?ip=&port=&token=
@@ -242,8 +243,10 @@ class MainActivity : ComponentActivity() {
         ringProgress.background = RingDrawable(dp(3f).toFloat())
         ringProgress.max = target
 
-        // 扫码浮层里的取景框
-        qrBox.background = pill(Color.TRANSPARENT, 20f, 0x66FFFFFF)
+        // 扫码浮层：半透明浅暗遮罩，绝不能盖死底下的实时取景器
+        qrOverlay.setBackgroundColor(0x55000000)
+        // 取景框：3dp 纯白描边 + 20dp 圆角
+        qrBox.background = pill(Color.TRANSPARENT, 20f, WHITE, 3f)
 
         // 状态点
         statusDot.background = oval(C_GRAY)
@@ -254,7 +257,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun wireActions() {
-        btnScanQr.setOnClickListener { openQrOverlay() }
+        btnScanQr.setOnClickListener {
+            // 还没授权就先要权限，别让用户对着黑屏扫码
+            if (!hasCameraPermission()) {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                return@setOnClickListener
+            }
+            if (!cameraStarted) startCameraPreview()
+            openQrOverlay()
+        }
         btnCancelQr.setOnClickListener { closeQrOverlay() }
         btnManualIp.setOnClickListener { askManualIp() }
 
@@ -299,7 +310,11 @@ class MainActivity : ComponentActivity() {
     }
 
     // ------------------------------------------------------------------ 相机
-    private fun startCamera() {
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun startCameraPreview() {
         val eng = engine ?: return
         if (cameraStarted) return
         cameraStarted = true
@@ -492,12 +507,17 @@ class MainActivity : ComponentActivity() {
 
     private fun hairline(): Int = max(1, dp(0.7f))
 
-    private fun pill(fill: Int, radiusDp: Float = 18f, stroke: Int? = C_STROKE): GradientDrawable =
+    private fun pill(
+        fill: Int,
+        radiusDp: Float = 18f,
+        stroke: Int? = C_STROKE,
+        strokeWidthDp: Float = 0.7f,
+    ): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
             setColor(fill)
-            stroke?.let { setStroke(hairline(), it) }
+            stroke?.let { setStroke(max(1, dp(strokeWidthDp)), it) }
         }
 
     private fun oval(color: Int): GradientDrawable = GradientDrawable().apply {

@@ -231,7 +231,7 @@
         android:id="@+id/qr_scanner_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#CC09090B"
+        android:background="#55000000"
         android:visibility="gone">
 
         <LinearLayout
