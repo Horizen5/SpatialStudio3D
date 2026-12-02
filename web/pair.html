@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#F5F5F7" />
+<title>Spatial Studio 3D · 连接手机</title>
+<style>
+  :root{
+    --ink:#1D1D1F; --ink-2:#6E6E73; --ink-3:#8E8E93;
+    --line:rgba(0,0,0,.08); --card:#FFFFFF; --bg:#F5F5F7;
+    --accent:#0071E3; --accent-2:#0077ED;
+    --shadow:0 1px 2px rgba(0,0,0,.04), 0 12px 28px rgba(0,0,0,.07);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font:400 17px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",Arial,sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    padding:max(20px,env(safe-area-inset-top)) 18px max(20px,env(safe-area-inset-bottom));
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{width:100%;max-width:430px}
+  .brand{display:flex;align-items:center;gap:10px;margin:0 4px 20px}
+  .cube{width:30px;height:30px;flex:0 0 30px}
+  .brand b{font-size:16px;font-weight:600;letter-spacing:-.01em}
+  .brand span{font-size:13px;color:var(--ink-3);margin-left:2px}
+
+  .card{background:var(--card);border-radius:22px;box-shadow:var(--shadow);padding:24px 20px 20px}
+  h1{margin:0 0 6px;font-size:23px;line-height:1.25;letter-spacing:-.02em;font-weight:600}
+  .sub{margin:0 0 20px;color:var(--ink-2);font-size:14.5px}
+
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px 5px 8px;border-radius:999px;
+        background:rgba(0,113,227,.09);color:var(--accent);font-size:12.5px;font-weight:600;margin-bottom:18px}
+  .dot{width:7px;height:7px;border-radius:50%;background:#30D158;box-shadow:0 0 0 3px rgba(48,209,88,.16)}
+  .dot.warn{background:#FF9F0A;box-shadow:0 0 0 3px rgba(255,159,10,.16)}
+
+  .primary{
+    display:flex;flex-direction:column;gap:3px;width:100%;border:0;cursor:pointer;
+    background:linear-gradient(180deg,var(--accent-2),var(--accent));
+    color:#fff;border-radius:16px;padding:16px 18px;text-align:left;
+    box-shadow:0 6px 18px rgba(0,113,227,.28);transition:transform .15s ease, box-shadow .15s ease;
+  }
+  .primary:active{transform:scale(.985);box-shadow:0 3px 10px rgba(0,113,227,.24)}
+  .primary b{font-size:16.5px;font-weight:600;letter-spacing:-.01em}
+  .primary i{font-style:normal;font-size:13px;opacity:.86}
+
+  .secondary{
+    display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:10px;
+    background:#F2F2F7;color:var(--ink);border:1px solid var(--line);border-radius:16px;
+    padding:15px 18px;font-size:15.5px;font-weight:500;cursor:pointer;transition:background .15s ease;
+  }
+  .secondary:active{background:#E8E8ED}
+
+  .hint{margin:14px 2px 0;font-size:12.5px;color:var(--ink-3);line-height:1.55}
+
+  .divider{display:flex;align-items:center;gap:12px;margin:22px 2px 14px;color:var(--ink-3);font-size:12px}
+  .divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--line)}
+
+  .ghost{display:block;text-align:center;color:var(--ink-3);font-size:13.5px;text-decoration:none;
+         padding:10px 8px;border-radius:12px}
+  .ghost:active{background:rgba(0,0,0,.035)}
+  .ghost u{text-decoration:underline;text-underline-offset:3px;text-decoration-color:rgba(0,0,0,.18)}
+
+  .meta{margin:18px 4px 0;font:400 11.5px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;color:#A1A1A6;word-break:break-all}
+  .meta b{color:#6E6E73;font-weight:600}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);opacity:0;
+         background:rgba(29,29,31,.92);color:#fff;font-size:13.5px;padding:11px 16px;border-radius:14px;
+         transition:opacity .2s ease, transform .2s ease;pointer-events:none;max-width:86vw;text-align:center}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  @media (prefers-reduced-motion: reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">
+    <svg class="cube" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path d="M16 3.2 28 9.6v12.8L16 28.8 4 22.4V9.6L16 3.2Z" fill="#E9EDF5"/>
+      <path d="M16 3.2 28 9.6 16 16 4 9.6 16 3.2Z" fill="#C9D4E8"/>
+      <path d="M16 16v12.8L4 22.4V9.6L16 16Z" fill="#AEC0DE"/>
+      <path d="M16 16 28 9.6v12.8L16 28.8V16Z" fill="#8FA8CE"/>
+    </svg>
+    <div><b>Spatial Studio 3D</b><span>手机连接</span></div>
+  </div>
+
+  <div class="card">
+    <div class="pill"><span class="dot" id="dot"></span><span id="pillText">配对令牌 <span id="tok">······</span> · <span id="ttl">30</span>s</span></div>
+    <h1>把手机变成 3D 扫描仪</h1>
+    <p class="sub">选择连接方式。原生 App 走 0.5× 超广角满血画质与毫秒级图传，网页版只作临时体验。</p>
+
+    <button class="primary" id="btnWake">
+      <b>已安装？一键唤醒并自动校准连接</b>
+      <i id="wakeHint">spatialcapture://pair · 无需输入任何数字</i>
+    </button>
+
+    <button class="secondary" id="btnApk">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M12 3v12m0 0 4.2-4.2M12 15l-4.2-4.2" stroke="#1D1D1F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M5 20h14" stroke="#1D1D1F" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      下载 Android 安装包（局域网秒下 · 约 36MB）
+    </button>
+
+    <p class="hint">首次安装需在系统里允许「安装未知来源应用」；装好后回到本页点上面的蓝色按钮即可自动连上。</p>
+
+    <div class="divider">或</div>
+
+    <a class="ghost" id="btnWeb" href="#">继续使用<u>网页版</u>（画质与帧率受限，仅作临时测试）</a>
+  </div>
+
+  <div class="meta">
+    <div><b>IP</b> <span id="mIp">—</span> &nbsp; <b>PORT</b> <span id="mPort">—</span></div>
+    <div><b>TOKEN</b> <span id="mTok">—</span></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const host = location.hostname || "127.0.0.1";
+  const ip = qs.get("ip") || host;
+  const port = qs.get("port") || location.port || "8000";
+  let token = (qs.get("t") || qs.get("token") || "").toUpperCase();
+
+  const $ = (id) => document.getElementById(id);
+  const setTok = (t) => {
+    token = (t || "").toUpperCase();
+    $("tok").textContent = token || "······";
+    $("mTok").textContent = token || "—";
+  };
+  setTok(token);
+  $("mIp").textContent = ip;
+  $("mPort").textContent = port;
+
+  // ---- 深链：spatialcapture://pair?ip=..&port=..&token=..
+  const deepLink = () => `spatialcapture://pair?ip=${encodeURIComponent(ip)}&port=${encodeURIComponent(port)}&token=${encodeURIComponent(token)}`;
+  const toast = (msg) => {
+    const el = $("toast");
+    el.textContent = msg; el.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.remove("show"), 2600);
+  };
+
+  $("btnWake").addEventListener("click", () => {
+    if (!token) { toast("令牌已过期，正在刷新…"); refresh(); return; }
+    location.href = deepLink();
+    setTimeout(() => toast("没唤起 App？先点下面下载安装包"), 1200);
+  });
+
+  $("btnApk").addEventListener("click", () => {
+    location.href = `/api/download-apk`;
+  });
+
+  // ---- 网页版：走 8443 HTTPS（getUserMedia 需要安全上下文），带上同一个令牌
+  const webUrl = () => `https://${ip}:8443/capture?token=${encodeURIComponent(token)}`;
+  const webBtn = $("btnWeb");
+  webBtn.href = webUrl();
+  webBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    location.href = webUrl();
+  });
+
+  // ---- 令牌 30 秒轮换：本页自己续，别让用户拿着过期令牌点按钮
+  let left = 30;
+  let timer = null;
+  const tick = () => {
+    left = Math.max(0, left - 1);
+    $("ttl").textContent = left;
+    if (left <= 0) refresh(true);
+  };
+  const render = () => {
+    $("ttl").textContent = left;
+    $("dot").classList.toggle("warn", left <= 8);
+  };
+  const refresh = async (auto) => {
+    try {
+      const r = await fetch(`/api/qr-pairing?ts=${Date.now()}`, { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      setTok(d.token);
+      left = Math.min(30, Math.max(1, d.expires_in ?? 30));
+      render();
+      if (auto) toast("令牌已自动续期");
+    } catch (err) {
+      $("dot").classList.add("warn");
+      $("pillText").innerHTML = "令牌刷新失败 · 检查电脑端是否在运行";
+    }
+  };
+
+  if (!token) refresh();
+  else { render(); }
+  timer = setInterval(tick, 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { clearInterval(timer); timer = null; }
+    else if (!timer) { timer = setInterval(tick, 1000); refresh(); }
+  });
+})();
+</script>
+</body>
+</html>

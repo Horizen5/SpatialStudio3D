@@ -9,7 +9,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.util.Size
-import android.view.MotionEvent
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
@@ -24,6 +23,11 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.google.mlkit.vision.barcode.BarcodeScanner
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -45,8 +49,11 @@ class CameraEngine(private val context: Context) {
 
     companion object {
         private const val TAG = "CameraEngine"
-        private const val TARGET_W = 1280
-        private const val TARGET_H = 720
+
+        // 4:3 才是手机传感器的原生宽高比，16:9 是裁切出来的，边缘画质更差。
+        private const val TARGET_W = 1440
+        private const val TARGET_H = 1080
+        private const val JPEG_QUALITY = 80
         private const val LOCK_DELAY_MS = 700L
     }
 
@@ -67,9 +74,32 @@ class CameraEngine(private val context: Context) {
     private var camera: Camera? = null
     private var camera2Control: Camera2CameraControl? = null
     private val busy = AtomicBoolean(false)
+    private var autoWidened = false
+
+    private val qrBusy = AtomicBoolean(false)
+    private var qrScanner: BarcodeScanner? = null
+    private var lastQrMs = 0L
+
+    /** 扫码识别回调：非 null 时每帧顺带做一次二维码识别（只在扫码头浮层打开时挂上）。 */
+    @Volatile
+    var qrListener: ((String) -> Unit)? = null
+
+    /** 最近一帧的预览位图，UI 拿去做抓拍缩略图，零额外拷贝。 */
+    @Volatile
+    var lastBitmap: Bitmap? = null
+        private set
+
+    /** true = 当前压在物理最广端（0.5x 超广角）。 */
+    var ultraWide: Boolean = true
+        private set
 
     var pushing: Boolean = false
-    var minIntervalMs: Long = 125L          // ~8fps
+
+    /**
+     * 取帧最小间隔。66ms ≈ 15 FPS 采集上限；
+     * 真正的"发多少"由 StreamClient 的单槽位丢弃器决定（网络慢就自动降帧）。
+     */
+    var minIntervalMs: Long = 66L
 
     var lensLabel: String = "未选择"
         private set
@@ -96,7 +126,8 @@ class CameraEngine(private val context: Context) {
             val sensor = ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
             // 等效焦距 ≈ 焦距 / 传感器宽度：越小越广
             val eq = if (sensor != null && sensor.width > 0f) f / sensor.width else f
-            if (best == null || eq < best!!.second) best = id to eq
+            val current = best
+            if (current == null || eq < current.second) best = id to eq
         }
         return best?.first
     }
@@ -140,9 +171,12 @@ class CameraEngine(private val context: Context) {
                 }
                 imageAnalysis = analysis
 
-                val cam = p.bindToLifecycle(
-                    owner, selector, previewBuilder.build(), analysis
-                )
+                // PreviewView 必须在绑定前拿到 surfaceProvider，否则取景器是黑的
+                val preview = previewBuilder.build().also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
+
+                val cam = p.bindToLifecycle(owner, selector, preview, analysis)
                 camera = cam
                 camera2Control = Camera2CameraControl.from(cam.cameraControl)
 
@@ -151,28 +185,20 @@ class CameraEngine(private val context: Context) {
                     minZoomRatio = zs.minZoomRatio
                     maxZoomRatio = zs.maxZoomRatio
                     zoomRatio = zs.zoomRatio
-                    listener.onInfo(describeLens())
-                }
-
-                runCatching {
-                    previewView.previewStreamState.observe(owner) { }
-                }
-
-                // 点击画面 = 对焦该点并锁定曝光
-                previewView.setOnTouchListener { _, ev ->
-                    if (ev.action == MotionEvent.ACTION_UP) {
-                        toggleLockAt(ev.x, ev.y, previewView, listener)
+                    // ★ 第一次拿到变焦能力就压到物理最广：0.5x 超广角能大幅提高 SfM 重叠度
+                    if (!autoWidened) {
+                        autoWidened = true
+                        applyZoom(ultraWide)
                     }
-                    true
-                }
-
-                listener.onInfo("镜头：$lensLabel ｜ 点画面锁定曝光")
-                if (minZoomRatio < 0.99f) {
                     listener.onInfo(describeLens())
                 }
+
+                // 点击画面 = 对焦该点并锁定曝光（touch 由 Activity 接管，为了同步画对焦环）
+                listener.onInfo("镜头：$lensLabel ｜ 点画面锁定曝光")
             } catch (e: Exception) {
                 Log.e(TAG, "相机启动失败", e)
-                listener.onInfo("相机启动失败：${e.message}")
+                // 只给用户看人话，不要把 NPE 的 "null" 甩到界面上
+                listener.onInfo("相机未就绪：请确认已授权相机、且没有别的应用占着摄像头")
             }
         }, mainExecutor)
     }
@@ -183,14 +209,43 @@ class CameraEngine(private val context: Context) {
     }
 
     // ---------------------------------------------------------------- 变焦
-    /** 切到物理最广视角（等价于用户点 0.5x / 1x）。 */
+    /**
+     * 压到物理最广（useUltraWide=true）或回到 1x 主摄。
+     *
+     * zoomState 在相机刚绑定、还没出第一帧时可能是 null，这里一律按 1x 兜底，
+     * 绝不 `!!` 强解包 —— 之前「相机启动失败: null」就是这种空值炸出来的。
+     */
+    fun applyZoom(useUltraWide: Boolean) {
+        val cam = camera ?: return
+        val zoomState = cam.cameraInfo.zoomState.value
+        val minZoom = zoomState?.minZoomRatio ?: 1.0f
+        val maxZoom = zoomState?.maxZoomRatio ?: 1.0f
+        val target = if (useUltraWide) minZoom else 1.0f
+        val applied = target.coerceIn(minZoom, maxZoom)
+        runCatching { cam.cameraControl.setZoomRatio(applied) }
+            .onFailure { Log.w(TAG, "变焦失败: ${it.message}") }
+        zoomRatio = applied
+    }
+
+    /** 0.5x ⇄ 1x 切换，返回切换后的状态。 */
+    fun toggleLens(): Boolean {
+        ultraWide = !ultraWide
+        applyZoom(ultraWide)
+        return ultraWide
+    }
+
+    /** 切到物理最广视角（等价于用户点 0.5x）。 */
     fun zoomTo(ratio: Float) {
         val cam = camera ?: return
         val r = ratio.coerceIn(minZoomRatio, maxZoomRatio)
         runCatching { cam.cameraControl.setZoomRatio(r) }
     }
 
-    fun zoomWidest() = zoomTo(minZoomRatio)
+    /** 把最近一帧缩成抓拍缩略图给 UI，和推流用的是同一张位图，不额外抓帧。 */
+    fun thumb(width: Int, height: Int): Bitmap? =
+        lastBitmap?.let { bmp ->
+            runCatching { Bitmap.createScaledBitmap(bmp, width, height, true) }.getOrNull()
+        }
 
     // ---------------------------------------------------------------- 锁定
     /** 点击锁定：先对焦到该点，等收敛后锁 AE/AWB；再点一次解锁。 */
@@ -251,6 +306,8 @@ class CameraEngine(private val context: Context) {
     // ---------------------------------------------------------------- 取帧
     private fun handleFrame(proxy: ImageProxy, listener: Listener) {
         try {
+            // 扫码头优先：浮层开着时，即使没在推流也要认二维码
+            qrListener?.let { cb -> tryScanQr(proxy, cb) }
             if (!pushing) return
             if (!busy.compareAndSet(false, true)) return
             val now = System.currentTimeMillis()
@@ -265,9 +322,10 @@ class CameraEngine(private val context: Context) {
                     true,
                 )
             } else bitmap
+            lastBitmap = scaled
 
             val out = ByteArrayOutputStream(256 * 1024)
-            scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+            scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
             lastSent = now
             listener.onJpeg(out.toByteArray())
         } catch (e: Exception) {
@@ -278,10 +336,38 @@ class CameraEngine(private val context: Context) {
         }
     }
 
+    /**
+     * 每隔 ~260ms 取一帧做二维码识别：单飞（上一次没跑完就跳过）+ 节流，
+     * 不阻塞推流线程，也不给 ML Kit 堆任务。
+     */
+    private fun tryScanQr(proxy: ImageProxy, cb: (String) -> Unit) {
+        val now = System.currentTimeMillis()
+        if (now - lastQrMs < 260) return
+        if (!qrBusy.compareAndSet(false, true)) return
+        lastQrMs = now
+        val degrees = proxy.imageInfo.rotationDegrees
+        val bmp = runCatching { proxy.toBitmap() }.getOrNull()
+        if (bmp == null) {
+            qrBusy.set(false)
+            return
+        }
+        val scanner = qrScanner ?: BarcodeScanning.getClient(
+            BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build()
+        ).also { qrScanner = it }
+        scanner.process(InputImage.fromBitmap(bmp, degrees))
+            .addOnSuccessListener { codes -> codes.firstOrNull()?.rawValue?.let(cb) }
+            .addOnCompleteListener { qrBusy.set(false) }
+    }
+
     private var lastSent = 0L
 
     fun stop() {
         pushing = false
+        qrListener = null
+        runCatching { qrScanner?.close() }
+        qrScanner = null
         runCatching { provider?.unbindAll() }
         runCatching { imageAnalysis?.clearAnalyzer() }
     }

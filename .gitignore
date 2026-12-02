@@ -54,6 +54,7 @@ android_app/local.properties
 android_app/.idea/
 android_app/.kotlin/
 android_app/captures/
+release/*.prev.apk
 *.jks
 *.keystore
 *.apk.idsig

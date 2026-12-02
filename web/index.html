@@ -178,29 +178,130 @@
              transition: width .4s ease; }
   #progress .pct { display: flex; justify-content: space-between; margin-top: 8px; font-size: 12px; color: var(--text-3); }
 
-  /* ================= 扫码弹窗 ================= */
+  /* ================= 扫码弹窗：Apple / Linear 极简纯色卡 ================= */
   #scrim {
-    position: fixed; inset: 0; z-index: 30; background: rgba(10, 14, 22, .28);
-    -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
-    opacity: 0; pointer-events: none; transition: opacity .3s ease;
+    position: fixed; inset: 0; z-index: 30; background: rgba(10, 14, 22, .22);
+    -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+    opacity: 0; pointer-events: none; transition: opacity .28s ease;
   }
   #scrim.show { opacity: 1; pointer-events: auto; }
+
   #qrCard {
-    position: fixed; z-index: 31; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.94);
-    width: min(380px, calc(100vw - 40px)); padding: 26px; text-align: center;
-    opacity: 0; pointer-events: none; transition: opacity .3s ease, transform .35s cubic-bezier(.22,.9,.3,1);
+    position: fixed; z-index: 31; left: 50%; top: 50%;
+    transform: translate(-50%, -50%) scale(.96);
+    width: 360px; max-width: calc(100vw - 32px);
+    padding: 24px; text-align: center;
+    background: #FFFFFF;
+    border: 1px solid rgba(0, 0, 0, .08);
+    border-radius: 24px;
+    box-shadow: 0 24px 48px -12px rgba(0, 0, 0, .12);
+    opacity: 0; pointer-events: none;
+    transition: opacity .28s ease, transform .4s cubic-bezier(.22,.9,.3,1);
+  }
+  html[data-theme="dark"] #qrCard {
+    background: #18181B;
+    border-color: rgba(255, 255, 255, .08);
+    box-shadow: 0 24px 48px -12px rgba(0, 0, 0, .62);
   }
   #qrCard.show { opacity: 1; pointer-events: auto; transform: translate(-50%, -50%) scale(1); }
-  #qrCard h2 { margin: 0 0 6px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
-  #qrCard p { margin: 0 0 18px; color: var(--text-3); font-size: 12.5px; line-height: 1.65; }
-  #qrWrap { background: #fff; border-radius: 16px; padding: 12px; display: inline-block;
-            box-shadow: 0 10px 30px -14px rgba(16,24,40,.4); }
-  #qrWrap img { display: block; width: 210px; height: 210px; border-radius: 6px; }
-  #qrUrl { margin: 14px 0 0; font-size: 12px; color: var(--text-2); word-break: break-all;
-           font-family: ui-monospace, "SF Mono", Consolas, monospace; }
-  .qr-actions { display: flex; gap: 8px; justify-content: center; margin-top: 16px; }
-  .hint { margin-top: 14px; font-size: 11.5px; color: var(--text-3); line-height: 1.7; text-align: left;
-          padding: 10px 12px; border-radius: 12px; background: var(--stroke-soft); }
+
+  /* 右上角极简圆形关闭 */
+  #btnQrClose {
+    position: absolute; top: 14px; right: 14px; width: 26px; height: 26px; padding: 0;
+    display: grid; place-items: center; cursor: pointer;
+    border: 0; border-radius: 50%; background: transparent;
+    color: #A1A1AA; font-size: 13px; line-height: 1;
+    transition: background .18s ease, color .18s ease;
+  }
+  #btnQrClose:hover { background: #F4F4F5; color: #18181B; }
+  html[data-theme="dark"] #btnQrClose { color: #71717A; }
+  html[data-theme="dark"] #btnQrClose:hover { background: #27272A; color: #E4E4E7; }
+
+  #qrCard h2 {
+    margin: 2px 0 6px; font-size: 18px; font-weight: 700; letter-spacing: -.015em;
+    color: #18181B; text-align: center;
+  }
+  html[data-theme="dark"] #qrCard h2 { color: #FAFAFA; }
+  #qrCard .qr-sub { margin: 0 0 18px; font-size: 13px; line-height: 1.5; color: #71717A; text-align: center; }
+  html[data-theme="dark"] #qrCard .qr-sub { color: #A1A1AA; }
+
+  /* 二维码：纯净 200×200 方框，四周不压任何线条 */
+  #qrWrap {
+    width: 200px; height: 200px; margin: 0 auto; padding: 12px;
+    display: grid; place-items: center;
+    background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 16px;
+  }
+  html[data-theme="dark"] #qrWrap { border-color: #3F3F46; }
+  #qrWrap img { display: block; width: 100%; height: 100%; object-fit: contain; }
+
+  /* 3px 线性倒计时（取代原圆形进度环） */
+  #qrBar { width: 200px; height: 3px; margin: 14px auto 0; border-radius: 999px;
+           background: #F4F4F5; overflow: hidden; }
+  html[data-theme="dark"] #qrBar { background: #27272A; }
+  #qrFill { display: block; height: 100%; width: 100%; border-radius: 999px;
+            background: #18181B; transition: width .95s linear, background .3s ease; }
+  html[data-theme="dark"] #qrFill { background: #5E6AD2; }
+  #qrFill.warn { background: #E5484D; }
+
+  .qr-meta { display: flex; align-items: center; justify-content: center; gap: 6px;
+             margin-top: 8px; font-size: 12px; color: #71717A; }
+  html[data-theme="dark"] .qr-meta { color: #A1A1AA; }
+  .qr-meta b { font-variant-numeric: tabular-nums; font-weight: 600; color: #18181B; }
+  html[data-theme="dark"] .qr-meta b { color: #E4E4E7; }
+  .qr-meta .dot { width: 5px; height: 5px; border-radius: 50%; background: #18181B; flex: none; }
+  html[data-theme="dark"] .qr-meta .dot { background: #5E6AD2; }
+  .qr-meta.busy .dot { animation: qrpulse .9s ease-in-out infinite; }
+  @keyframes qrpulse { 50% { opacity: .2; } }
+
+  /* 一体化地址复制胶囊条 */
+  .qr-copy { display: flex; align-items: center; gap: 8px; margin-top: 18px;
+             padding: 6px 6px 6px 14px; background: #F4F4F5; border-radius: 12px; }
+  html[data-theme="dark"] .qr-copy { background: #27272A; }
+  #qrAddr { flex: 1; min-width: 0; text-align: left; font-size: 12.5px; color: #52525B;
+            font-family: ui-monospace, "SF Mono", Consolas, monospace;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html[data-theme="dark"] #qrAddr { color: #A1A1AA; }
+  #btnCopy { flex: none; height: 26px; padding: 0 10px; border: 0; border-radius: 8px;
+             background: #FFFFFF; color: #18181B; font-size: 11.5px; font-weight: 600;
+             font-family: inherit; cursor: pointer; box-shadow: 0 1px 2px rgba(0, 0, 0, .07);
+             transition: background .18s ease, color .18s ease, box-shadow .18s ease; }
+  #btnCopy:hover { box-shadow: 0 1px 4px rgba(0, 0, 0, .13); }
+  #btnCopy.done { background: #18181B; color: #FFFFFF; box-shadow: none; }
+  html[data-theme="dark"] #btnCopy { background: #3F3F46; color: #E4E4E7; box-shadow: none; }
+  html[data-theme="dark"] #btnCopy.done { background: #5E6AD2; color: #FFFFFF; }
+
+  .qr-foot { margin: 14px 0 0; font-size: 12px; line-height: 1.5; color: #A1A1AA; text-align: center; }
+  html[data-theme="dark"] .qr-foot { color: #71717A; }
+
+  /* ---- 手机实时取景器 ---- */
+  #liveView {
+    right: 16px; top: 82px; width: 302px; padding: 14px 14px 12px;
+    opacity: 0; pointer-events: none; transform: translateX(12px) scale(.985);
+    transition: opacity .32s ease, transform .32s cubic-bezier(.22,.9,.3,1);
+  }
+  #liveView.show { opacity: 1; pointer-events: auto; transform: none; }
+  .lv-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .lv-title { font-size: 12.5px; font-weight: 560; letter-spacing: -.01em; }
+  .lv-tag { margin-left: auto; font-size: 11px; padding: 3px 8px; border-radius: 999px;
+            background: var(--stroke-soft); color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .lv-tag.live { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+  .lv-stage { position: relative; border-radius: 14px; overflow: hidden; background: #0E1116;
+              aspect-ratio: 4 / 3; display: grid; place-items: center; }
+  .lv-stage img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0;
+                  transition: opacity .18s ease; }
+  .lv-stage img.ready { opacity: 1; }
+  .lv-idle { position: absolute; inset: 0; display: grid; place-items: center; color: #8B93A1;
+             font-size: 12px; text-align: center; padding: 0 18px; line-height: 1.6; }
+  .lv-idle.hide { display: none; }
+  .lv-bar { height: 4px; border-radius: 999px; background: var(--stroke-soft); margin: 10px 2px 8px; overflow: hidden; }
+  .lv-bar > i { display: block; height: 100%; width: 0%; border-radius: 999px;
+                background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 50%, #a06bff));
+                transition: width .3s ease; }
+  .lv-actions { display: flex; gap: 8px; }
+  .lv-actions .primary, .lv-actions .ghost { flex: 1; padding: 9px 10px; font-size: 12px; }
+  .lv-actions .ghost { text-align: center; white-space: nowrap; }
+  #liveView .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+  #liveView .dot.on { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
 
   /* ================= Toast ================= */
   #toasts { position: fixed; z-index: 40; left: 50%; bottom: 96px; transform: translateX(-50%);
@@ -295,20 +396,41 @@
   <div class="pct"><span id="pgMsg">准备中…</span><span id="pgPct">0%</span></div>
 </div>
 
-<!-- ============ 扫码弹窗 ============ -->
+<!-- ============ 扫码弹窗（30 秒动态令牌） ============ -->
 <div id="scrim"></div>
-<div id="qrCard" class="glass">
-  <h2>连接手机</h2>
-  <p>手机连上同一个 5GHz Wi-Fi，扫描下方二维码即可开始。<br />无需安装任何 App。</p>
+<div id="qrCard" role="dialog" aria-modal="true" aria-label="连接手机采集端">
+  <button id="btnQrClose" type="button" title="关闭" aria-label="关闭">✕</button>
+  <h2>连接手机采集端</h2>
+  <p class="qr-sub">使用手机相机扫码，自动完成局域网校准</p>
   <div id="qrWrap"><img id="qrImg" alt="扫码连接" /></div>
-  <div id="qrUrl">正在获取地址…</div>
-  <div class="qr-actions">
-    <button class="primary" id="btnCopy">复制链接</button>
-    <button class="ghost" id="btnQrClose">关闭</button>
+  <div id="qrBar"><i id="qrFill"></i></div>
+  <div class="qr-meta" id="qrMeta">
+    <span class="dot"></span>
+    <span><b id="qrLeft">30</b>s 后自动刷新</span>
   </div>
-  <div class="hint">
-    首次打开会提示「连接不是私密连接」——这是本机自签名证书，属正常现象。<br />
-    点「高级 → 继续前往」即可解锁 <b>0.5x 超广角</b>。
+  <div class="qr-copy">
+    <span id="qrAddr">正在获取地址…</span>
+    <button id="btnCopy" type="button">复制链接</button>
+  </div>
+  <p class="qr-foot">支持原生 App 超广角与网页端免安装采集</p>
+</div>
+
+<!-- ============ 手机实时取景器 ============ -->
+<div id="liveView" class="glass hud">
+  <div class="lv-head">
+    <span class="dot on" id="lvDot"></span>
+    <span class="lv-title">手机实时取景</span>
+    <span class="lv-tag" id="lvFps">0 FPS</span>
+    <span class="lv-tag" id="lvCount">0/65</span>
+  </div>
+  <div class="lv-stage">
+    <img id="lvImg" alt="手机实时画面" />
+    <div class="lv-idle" id="lvIdle">等待手机画面…<br />在手机上点「开始扫描」</div>
+  </div>
+  <div class="lv-bar"><i id="lvBar"></i></div>
+  <div class="lv-actions">
+    <button class="primary" id="btnStartScan">开始扫描</button>
+    <button class="ghost" id="btnFinishScan">完成建模</button>
   </div>
 </div>
 
@@ -364,6 +486,7 @@ const S = {
   mode: 'idle',
   spark: false,           // Spark 是否可用
   ws: null,
+  preview: null,          // /ws/pc_preview 取景通道
   dirty: true,
 };
 
@@ -843,31 +966,208 @@ function setProgress(stage, pct, message) {
 }
 
 /* =====================================================================
-   扫码
+   扫码校准（30 秒动态令牌 + 倒计时环）
    ===================================================================== */
-let qrLoaded = false;
-async function openQr() {
-  $('scrim').classList.add('show');
-  $('qrCard').classList.add('show');
-  if (qrLoaded) return;
+let qrTimer = null;
+let qrLeft = 30;
+let qrTtl = 30;
+let qrBusy = false;
+let qrCopyTimer = null;
+
+/* 3px 线性进度条 + 秒数 */
+function barSet(left) {
+  const fill = $('qrFill');
+  const p = Math.max(0, Math.min(1, left / Math.max(qrTtl, 1)));
+  fill.style.width = (p * 100).toFixed(2) + '%';
+  fill.classList.toggle('warn', left <= 8);
+  $('qrLeft').textContent = Math.max(0, Math.round(left));
+}
+
+/* http://192.168.1.5:8000/pair?t=xxxx → 192.168.1.5:8000 */
+function shortAddr(url) {
   try {
-    const d = await api('/api/connection-info');
+    const u = new URL(url);
+    return u.port ? u.hostname + ':' + u.port : u.hostname;
+  } catch { return String(url || '').replace(/^https?:\/\//, '').split('/')[0]; }
+}
+
+async function fetchPairing() {
+  if (qrBusy) return;
+  qrBusy = true;
+  $('qrMeta').classList.add('busy');
+  try {
+    const d = await api('/api/qr-pairing?ts=' + Date.now());
     $('qrImg').src = d.qr;
-    $('qrUrl').textContent = d.capture_url;
-    $('qrUrl').dataset.url = d.capture_url;
-    qrLoaded = true;
+    $('qrAddr').textContent = shortAddr(d.url);
+    $('qrAddr').dataset.url = d.url;
+    qrTtl = d.ttl || 30;
+    qrLeft = d.expires_in ?? qrTtl;
+    barSet(qrLeft);
   } catch (e) {
-    $('qrUrl').textContent = '无法获取地址：' + e.message;
+    $('qrAddr').textContent = '无法获取地址：' + e.message;
+  } finally {
+    qrBusy = false;
+    $('qrMeta').classList.remove('busy');
   }
 }
-function closeQr() { $('scrim').classList.remove('show'); $('qrCard').classList.remove('show'); }
+
+function tickQr() {
+  qrLeft -= 1;
+  barSet(qrLeft);
+  if (qrLeft <= 0) fetchPairing();          // 到点自动换下一枚令牌
+}
+
+function openQr() {
+  $('scrim').classList.add('show');
+  $('qrCard').classList.add('show');
+  fetchPairing();
+  if (qrTimer) clearInterval(qrTimer);
+  qrTimer = setInterval(tickQr, 1000);
+}
+
+function closeQr() {
+  $('scrim').classList.remove('show');
+  $('qrCard').classList.remove('show');
+  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
+}
+
 $('btnConnect').onclick = openQr;
 $('btnQrClose').onclick = closeQr;
 $('scrim').onclick = closeQr;
+
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(text).catch(() => legacyCopy(text));
+  }
+  return legacyCopy(text);
+}
+function legacyCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  document.body.removeChild(ta);
+  return ok ? Promise.resolve() : Promise.reject(new Error('copy failed'));
+}
+
 $('btnCopy').onclick = async () => {
-  const url = $('qrUrl').dataset.url || $('qrUrl').textContent;
-  try { await navigator.clipboard.writeText(url); toast('链接已复制', 'ok'); }
-  catch { toast('复制失败，请手动选择', 'err'); }
+  const url = $('qrAddr').dataset.url || $('qrAddr').textContent;
+  const btn = $('btnCopy');
+  try {
+    await copyText(url);
+    btn.textContent = '已复制 ✓';
+    btn.classList.add('done');
+    if (qrCopyTimer) clearTimeout(qrCopyTimer);
+    qrCopyTimer = setTimeout(() => {
+      btn.textContent = '复制链接';
+      btn.classList.remove('done');
+    }, 1600);
+  } catch {
+    toast('复制失败，请手动选择', 'err');
+  }
+};
+
+/* =====================================================================
+   手机实时取景（二进制 JPEG 零拷贝转发）
+   ===================================================================== */
+let lvUrl = null;        // 上一帧的 objectURL，下一帧 onload 时释放
+let lvSeen = 0;
+let lvMark = performance.now();
+let lvTarget = 65;
+let lvCaptured = 0;
+
+function showLive(on) {
+  $('liveView').classList.toggle('show', on);
+}
+
+function previewSend(obj) {
+  const ws = S.preview;
+  if (!ws || ws.readyState !== 1) { toast('取景通道未连接', 'err'); return false; }
+  ws.send(JSON.stringify(obj));
+  return true;
+}
+
+function previewText(raw) {
+  let d;
+  try { d = JSON.parse(raw); } catch { return; }
+  const type = d.type || d.event;
+
+  if (type === 'status') {
+    if (typeof d.captured === 'number') lvCaptured = d.captured;
+    if (typeof d.target === 'number') lvTarget = d.target;
+    $('lvCount').textContent = `${lvCaptured}/${lvTarget}`;
+    $('lvBar').style.width = Math.min(100, lvCaptured / Math.max(lvTarget, 1) * 100) + '%';
+    $('lvDot').classList.toggle('on', !!d.blur_ok);
+    if (typeof d.fps === 'number' && d.fps > 0) $('lvFps').textContent = d.fps.toFixed(1) + ' FPS';
+  } else if (type === 'PHONE_PAIRED') {
+    showLive(true);
+    connectPreview();
+  } else if (type === 'PHONE_DISCONNECTED') {
+    $('lvDot').classList.remove('on');
+    $('lvIdle').textContent = '手机已断开';
+    $('lvIdle').classList.remove('hide');
+  } else if (type === 'started') {
+    toast('手机开始扫描', 'ok');
+  } else if (type === 'finishing') {
+    toast(`采集完成：${d.frames} 帧，开始建模`, 'ok');
+    setProgress('SFM', 3, '开始解算位姿');
+  } else if (type === 'error') {
+    toast(d.message || '出错了', 'err');
+  }
+}
+
+function connectPreview() {
+  const cur = S.preview;
+  if (cur && (cur.readyState === 0 || cur.readyState === 1)) return;
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/ws/pc_preview`);
+  ws.binaryType = 'blob';
+  S.preview = ws;
+
+  ws.onopen = () => ws.send(JSON.stringify({ cmd: 'ping' }));
+  ws.onclose = () => {
+    if (S.preview === ws) S.preview = null;
+    $('lvDot').classList.remove('on');
+    if (S.phone) setTimeout(connectPreview, 2000);
+  };
+  ws.onerror = () => { try { ws.close(); } catch { } };
+
+  ws.onmessage = (ev) => {
+    if (typeof ev.data === 'string') { previewText(ev.data); return; }
+
+    // 二进制帧：直接 createObjectURL 交给 <img>，硬件解码，零 JS 解码开销
+    const url = URL.createObjectURL(ev.data);
+    const img = $('lvImg');
+    img.onload = () => {
+      if (lvUrl) { URL.revokeObjectURL(lvUrl); lvUrl = null; }   // 释放上一帧
+      lvUrl = url;
+      img.classList.add('ready');
+      $('lvIdle').classList.add('hide');
+    };
+    img.src = url;
+
+    lvSeen += 1;
+    const now = performance.now();
+    const span = now - lvMark;
+    if (span >= 1000) {
+      const fps = lvSeen * 1000 / span;
+      $('lvFps').textContent = fps.toFixed(1) + ' FPS';
+      lvSeen = 0;
+      lvMark = now;
+    }
+  };
+}
+
+$('btnStartScan').onclick = () => {
+  if (previewSend({ cmd: 'start', target: lvTarget })) toast('已让手机开始扫描', 'ok');
+};
+$('btnFinishScan').onclick = () => {
+  if (!lvCaptured) { toast('还没有采集到关键帧', 'err'); return; }
+  if (previewSend({ cmd: 'stop_build' })) toast('已提交建模任务');
 };
 
 /* =====================================================================
@@ -918,8 +1218,18 @@ function connectWs() {
         closeQr();
         toast('手机已连接，可以开始扫描', 'ok');
         break;
+      case 'PHONE_PAIRED':
+        setPhone(true, { model: '原生 App 已配对' });
+        closeQr();
+        showLive(true);
+        connectPreview();
+        toast('手机配对成功，实时画面已接入', 'ok');
+        break;
       case 'PHONE_DISCONNECTED':
         setPhone(false);
+        $('lvDot').classList.remove('on');
+        $('lvIdle').textContent = '手机已断开';
+        $('lvIdle').classList.remove('hide');
         toast('手机已断开');
         break;
       case 'HANDSHAKE':
@@ -1013,15 +1323,30 @@ $('btnImport').onclick = () => {
    启动
    ===================================================================== */
 async function boot() {
-  await initSpark();
+  try { await initSpark(); } catch { /* Spark 不可用不阻断界面 */ }
   renderSteps('EXTRACT');
-  await refreshScenes();
+  try { await refreshScenes(); } catch { setTimeout(refreshScenes, 1200); }
   connectWs();
   refreshStatus();
   setInterval(refreshStatus, 2500);
 
   const q = new URLSearchParams(location.search);
-  if (q.get('qr')) openQr();
+  if (q.get('qr')) {
+    openQr();
+  } else {
+    // 开机自动弹：没有正在跑的重建、手机也还没连上时，直接把配对二维码怼到脸上
+    // 双击 exe 时服务可能还没 bind 完，探测失败就退避重试，别把弹窗静默吞掉
+    let tries = 0;
+    const probe = () => {
+      api('/api/status').then((st) => {
+        const stage = st.pipeline && st.pipeline.stage ? st.pipeline.stage : 'IDLE';
+        const busy = !!st.phone_connected || st.mode === 'capturing'
+          || (stage !== 'IDLE' && stage !== 'DONE');
+        if (!busy) setTimeout(openQr, 700);
+      }).catch(() => { if (++tries <= 10) setTimeout(probe, 800); });
+    };
+    probe();
+  }
   const openPath = q.get('open');
   if (openPath) {
     const lower = openPath.toLowerCase();

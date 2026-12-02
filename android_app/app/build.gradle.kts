@@ -66,4 +66,7 @@ dependencies {
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+
+    // 扫电脑端二维码校准（17.x 是打包内置模型，不依赖 Google Play 服务，国产 ROM 可离线用）
+    implementation("com.google.mlkit:barcode-scanning:17.2.0")
 }
