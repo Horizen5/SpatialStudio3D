@@ -41,7 +41,8 @@ private val Warn = Color(0xFFFBBF24)
  * ① 真正的 AE/AWB 硬件锁定（浏览器只能拿到连续自动模式）；
  * ② 超广角物理相机直连（浏览器的 facingMode 拿不到多摄切换）。
  *
- * 用法：电脑端工作台会显示 `192.168.x.x:8443`，把它填进来即可。
+ * 用法：电脑端工作台会显示 `192.168.x.x:8000`，把它填进来即可。
+ * 走明文 8000（ws://），避开 8443 自签名证书被 Android 系统网络策略拦截的问题。
  */
 class MainActivity : ComponentActivity() {
 
@@ -88,13 +89,14 @@ private fun ScannerScreen(
                 PackageManager.PERMISSION_GRANTED
         )
     }
-    var host by remember { mutableStateOf("192.168.1.100:8443") }
+    var host by remember { mutableStateOf("192.168.1.100:8000") }
     var connected by remember { mutableStateOf(false) }
     var stateText by remember { mutableStateOf("未连接") }
     var accepted by remember { mutableStateOf(0) }
     var target by remember { mutableStateOf(65) }
     var message by remember { mutableStateOf("把电脑上显示的地址填进来") }
     var pushing by remember { mutableStateOf(false) }
+    var locked by remember { mutableStateOf(false) }
 
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -122,6 +124,7 @@ private fun ScannerScreen(
                     message = text
                 }
             })
+            engine.onLockChanged = { locked = it }
         }
     }
 
@@ -158,7 +161,22 @@ private fun ScannerScreen(
             }
             Spacer(Modifier.height(8.dp))
             Text(message, color = Color(0xFFA7B0BD), fontSize = 12.sp)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (locked) "曝光/对焦已锁定" else "曝光自动（点画面可锁定）",
+                    color = if (locked) Warn else Color(0xFFA7B0BD),
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = { engine.toggleLock() },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text(if (locked) "解锁" else "锁定", fontSize = 12.sp, color = Accent)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = host,
@@ -173,10 +191,15 @@ private fun ScannerScreen(
                         if (!connected) {
                             val c = onCreateClient(
                                 { ok, text -> connected = ok; stateText = text },
-                                { acc, tgt, msg -> accepted = acc; target = tgt; message = msg },
+                                { acc, tgt, msg ->
+                                    // acc < 0 表示后端这次只发了状态/提示，不动帧数
+                                    if (acc >= 0) accepted = acc
+                                    if (tgt > 0) target = tgt
+                                    if (msg.isNotBlank()) message = msg
+                                },
                             )
                             client = c
-                            c.connect(host.trim(), secure = true, deviceLabel = "Android 原生")
+                            c.connect(host.trim(), secure = false, deviceLabel = "Android 原生")
                         } else {
                             client?.close()
                             connected = false

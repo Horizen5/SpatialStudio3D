@@ -54,8 +54,14 @@ class StreamClient(
             .build()
     }
 
-    /** [host] 形如 "192.168.1.23:8443"，[secure] 决定 ws / wss。 */
-    fun connect(host: String, secure: Boolean = true, deviceLabel: String = "Android") {
+    /**
+     * [host] 形如 "192.168.1.23:8000"，[secure] 决定 ws / wss。
+     *
+     * 默认走 **ws + 8000**：电脑端 8443 是启动时自签的证书，Android 7+ 的系统
+     * 网络策略会直接掐断非受信 CA 的 TLS 握手（表现为 onFailure 抛 SSLHandshakeException）。
+     * 纯局域网、不承载凭据，走明文 8000 更稳，配合 Manifest 的 usesCleartextTraffic。
+     */
+    fun connect(host: String, secure: Boolean = false, deviceLabel: String = "Android") {
         close()
         val scheme = if (secure) "wss" else "ws"
         val url = "$scheme://$host/ws/capture"
@@ -65,9 +71,14 @@ class StreamClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 connected = true
                 onState(true, "已连接")
+                // server.py 的 hello 分支会读 device/label/width/height/torch
                 val hello = JSONObject().apply {
                     put("type", "hello")
                     put("device", deviceLabel)
+                    put("label", deviceLabel)
+                    put("width", 1280)
+                    put("height", 720)
+                    put("torch", false)
                     put("target", 65)
                 }
                 webSocket.send(hello.toString())
@@ -76,12 +87,35 @@ class StreamClient(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 runCatching {
                     val o = JSONObject(text)
-                    if (o.optString("type") == "frame_result") {
-                        onFrameResult(
+                    // 与 server.py 的 /ws/capture 回包逐一对齐：
+                    //   frame_result -> accepted_total / target / message
+                    //   status       -> accepted（不在采集态时后端也会回，防止进度条卡住）
+                    //   started / finishing / error -> 只更新提示文案
+                    // 约定 accepted < 0 表示"本次不要改动帧数"
+                    when (o.optString("type")) {
+                        "frame_result" -> onFrameResult(
                             o.optInt("accepted_total", 0),
                             o.optInt("target", 65),
                             o.optString("message", ""),
                         )
+
+                        "status" -> onFrameResult(
+                            o.optInt("accepted", -1),
+                            o.optInt("target", 65),
+                            if (o.optBoolean("capturing", true)) "" else "电脑端未在采集态",
+                        )
+
+                        "started" -> onFrameResult(-1, 65, "电脑端已开始采集")
+
+                        "finishing" -> onFrameResult(
+                            o.optInt("accepted", -1), 65, "已提交，电脑端开始训练…",
+                        )
+
+                        "error" -> onFrameResult(
+                            -1, 65, o.optString("message", "电脑端报错"),
+                        )
+
+                        "ready" -> onFrameResult(-1, 65, "已连接，可以开始扫描")
                     }
                 }.onFailure { Log.w(TAG, "解析消息失败: $text") }
             }
