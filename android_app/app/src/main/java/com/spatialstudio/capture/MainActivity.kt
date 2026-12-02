@@ -292,9 +292,16 @@ class MainActivity : ComponentActivity() {
         btnManualIp.setOnClickListener { askManualIp() }
 
         btnLens.setOnClickListener {
-            val ultra = engine?.toggleLens() ?: return@setOnClickListener
-            btnLens.text = if (ultra) "0.5x" else "1x"
-            tvHint.text = if (ultra) "已切到物理超广角 0.5x" else "已切回 1x 主摄"
+            val eng = engine ?: return@setOnClickListener
+            eng.switchLens()
+            btnLens.text = eng.currentLabel()
+            // 多镜头机型才展示 ID/焦距；单摄由引擎自己给"只有一颗后置"的提示
+            if (eng.lenses().size >= 2) {
+                eng.currentLens()?.let { lens ->
+                    tvHint.text =
+                        "已切换至${lens.name}镜头 (ID: ${lens.id}, ${"%.2f".format(lens.focal)}mm)"
+                }
+            }
         }
 
         btnAeLock.setOnClickListener {
@@ -347,6 +354,10 @@ class MainActivity : ComponentActivity() {
                 locked = on
                 renderLock()
             }
+        }
+        // 镜头枚举完成 / 切换成功：顶部胶囊显示当前倍率
+        eng.onLensChanged = { lens ->
+            runOnUiThread { btnLens.text = lens.label }
         }
 
         previewView.setOnTouchListener { _, ev ->

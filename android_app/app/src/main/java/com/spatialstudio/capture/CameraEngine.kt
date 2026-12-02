@@ -2,12 +2,13 @@ package com.spatialstudio.capture
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.camera.camera2.interop.Camera2CameraControl
-import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
@@ -29,29 +30,46 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 /**
- * 原生采集引擎：超广角优选 + 点击锁定 AE/AF + JPEG 输出。
+ * 原生采集引擎：多后置镜头枚举 + 物理焦距切换 + 点击锁定 AE/AF + JPEG 输出。
  *
- * 为什么用 ImageAnalysis 的 RGBA_8888 而不是 YUV？
- * CameraX 的 YUV→JPEG 需要手写 YuvImage 转换，不同机型 pixelStride 差异极大；
- * RGBA 直接 copyPixelsFromBuffer 就能拿到 Bitmap，稳定性高得多。
- * 代价是多一次格式转换，但 720p@8fps 完全扛得住。
+ * 为什么不再靠 setZoomRatio(0.5f) 硬掰？
+ * 逻辑相机能不能回到 0.5x 完全看厂商 HAL：小米 11 Ultra 的 zoomRange 是 0.5–10，
+ * 而很多机型只给 1–10，`setZoomRatio(minZoom)` 在后者上等于什么都没做，画面还是
+ * 主摄裁切。所以这里直接枚举 **物理镜头**，用焦距判断谁是超广角，切换时换
+ * CameraSelector 重绑 —— 不依赖 ROM 的写法。
  *
- * 关于曝光锁定：**不再开机就硬锁**。之前把 CONTROL_AE_LOCK 直接焊死在
- * Preview 上，AE 还没收敛就锁，首帧常常偏暗；现在改为用户点击画面时
- * 才「先对焦收敛 → 再锁 AE/AWB」，走 Camera2CameraControl 运行时下发。
+ * 取帧仍是 RGBA_8888 → Bitmap（YUV 转换在机型间 pixelStride 差异太大）。
  */
 class CameraEngine(private val context: Context) {
 
     companion object {
         private const val TAG = "CameraEngine"
 
-        // 4:3 才是手机传感器的原生宽高比，16:9 是裁切出来的，边缘画质更差。
         private const val TARGET_W = 1440
-        private const val TARGET_H = 1080
         private const val JPEG_QUALITY = 80
         private const val LOCK_DELAY_MS = 700L
+    }
+
+    /**
+     * 一颗可用的后置镜头。
+     *
+     * @param id      Camera2 物理 cameraId（小米 11 Ultra 上是 0 / 2 / 3）
+     * @param focal   最小物理焦距，单位 mm
+     * @param minZoom 这颗镜头自己的最小变焦倍率；< 0.7 说明它把超广角合进了逻辑相机
+     * @param label   按钮上显示的倍率，如 "0.5x" / "1x"
+     * @param name    人话名称：超广角 / 主摄 / 长焦
+     */
+    data class Lens(
+        val id: String,
+        val focal: Float,
+        val minZoom: Float,
+        val label: String,
+        val name: String,
+    ) {
+        val isUltra: Boolean get() = label == "0.5x"
     }
 
     interface Listener {
@@ -62,6 +80,9 @@ class CameraEngine(private val context: Context) {
     /** 锁定状态变化回调（UI 用它画"已锁定"角标）。 */
     var onLockChanged: ((Boolean) -> Unit)? = null
 
+    /** 镜头就绪 / 切换完成回调，UI 用它刷新顶部胶囊文字。 */
+    var onLensChanged: ((Lens) -> Unit)? = null
+
     private val executor = Executors.newSingleThreadExecutor()
     private val mainExecutor by lazy { ContextCompat.getMainExecutor(context) }
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
@@ -71,7 +92,14 @@ class CameraEngine(private val context: Context) {
     private var camera: Camera? = null
     private var camera2Control: Camera2CameraControl? = null
     private val busy = AtomicBoolean(false)
-    private var autoWidened = false
+
+    // 重绑需要的上下文
+    private var owner: LifecycleOwner? = null
+    private var previewView: PreviewView? = null
+    private var listener: Listener? = null
+
+    private var lensList: List<Lens> = emptyList()
+    private var lensIndex = 0
 
     private val qrBusy = AtomicBoolean(false)
     private var qrScanner: BarcodeScanner? = null
@@ -86,20 +114,11 @@ class CameraEngine(private val context: Context) {
     var lastBitmap: Bitmap? = null
         private set
 
-    /** true = 当前压在物理最广端（0.5x 超广角）。 */
-    var ultraWide: Boolean = true
-        private set
-
     var pushing: Boolean = false
 
-    /**
-     * 取帧最小间隔。66ms ≈ 15 FPS 采集上限；
-     * 真正的"发多少"由 StreamClient 的单槽位丢弃器决定（网络慢就自动降帧）。
-     */
+    /** 取帧最小间隔。66ms ≈ 15 FPS 采集上限。 */
     var minIntervalMs: Long = 66L
 
-    var lensLabel: String = "未选择"
-        private set
     var minZoomRatio: Float = 1f
         private set
     var maxZoomRatio: Float = 1f
@@ -109,19 +128,77 @@ class CameraEngine(private val context: Context) {
     var locked: Boolean = false
         private set
 
-    // ---------------------------------------------------------------- 绑定
+    fun lenses(): List<Lens> = lensList
+
+    fun currentLens(): Lens? = lensList.getOrNull(lensIndex)
+
+    // ---------------------------------------------------------------- 镜头枚举
     /**
-     * 绑定取景器。
+     * 遍历 CameraX 暴露的所有相机，挑出后置物理镜头，按焦距升序排。
      *
-     * 这里刻意只用 `CameraSelector.DEFAULT_BACK_CAMERA`：
-     * 多摄机型上 CameraX 会自己挑逻辑后置相机，`zoomState` 原生就带 0.5x 那一档；
-     * 手动按物理 Camera2 ID 过滤在 HyperOS / 鸿蒙上很容易绑到一个没有预览流的
-     * 副摄上，直接黑屏甚至抛异常。
-     *
-     * 任何异常都不许静默吞掉：一律把 `e.message` 回给 UI 的 tv_quality_hint。
+     * 同一焦距会重复出现（厂商把多摄合成成多个 logical camera，小米 11 Ultra 有
+     * 4/5/6/8/9 五颗都是 7.59mm），这里按焦距去重，只留 cameraId 最小的那颗。
      */
     @OptIn(ExperimentalCamera2Interop::class)
+    private fun scanBackLenses(p: ProcessCameraProvider): List<Lens> {
+        data class Raw(val id: String, val focal: Float, val minZoom: Float)
+
+        val raws = mutableListOf<Raw>()
+        for (info in p.availableCameraInfos) {
+            val c2 = runCatching { Camera2CameraInfo.from(info) }.getOrNull() ?: continue
+            val facing = c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
+            if (facing != CameraCharacteristics.LENS_FACING_BACK) continue
+            val focals = c2.getCameraCharacteristic(
+                CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS
+            )
+            val f = focals?.minOrNull() ?: 0f
+            if (f <= 0f) continue
+            // zoomState 首帧前可能为空，兜底 1x
+            val zMin = info.zoomState.value?.minZoomRatio ?: 1f
+            raws += Raw(c2.cameraId, f, zMin)
+        }
+
+        // ★ 去重时优先保留 minZoom 最小的那颗：
+        //   小米 11 Ultra 的 0/4/5/6/8/9 焦距都是 7.59mm，但只有 4~9 的
+        //   zoomRange 是 0.5–10，ID 0 是 1–10。按 id 最小时会恰好丢掉带超广角的那颗。
+        val unique = raws
+            .groupBy { "%.2f".format(it.focal) }
+            .mapNotNull { (_, group) ->
+                group.minWithOrNull(
+                    compareBy({ it.minZoom }, { it.id.toIntOrNull() ?: Int.MAX_VALUE })
+                )
+            }
+            .sortedBy { it.focal }
+        if (unique.isEmpty()) return emptyList()
+
+        // 主摄 = CameraX 默认后置选中的那颗，比按焦距猜可靠得多
+        val defaultId = runCatching {
+            CameraSelector.DEFAULT_BACK_CAMERA.filter(p.availableCameraInfos)
+                .firstOrNull()?.let { Camera2CameraInfo.from(it).cameraId }
+        }.getOrNull()
+        val mainFocal = unique.firstOrNull { it.id == defaultId }?.focal
+            ?: unique.getOrNull(1)?.focal
+            ?: unique[0].focal
+
+        return unique.mapIndexed { i, raw ->
+            val ratio = if (mainFocal > 0f) raw.focal / mainFocal else 1f
+            // 焦距比够小，或者这台逻辑相机自己就能退到 0.5x，都算超广角槽位
+            val ultra = ratio < 0.75f || raw.minZoom <= 0.6f
+            val (label, name) = when {
+                ultra && i == 0 -> "0.5x" to "超广角"
+                ratio < 1.35f -> "1x" to "主摄"
+                else -> "${ratio.roundToInt()}x" to "长焦"
+            }
+            Lens(raw.id, raw.focal, raw.minZoom, label, name)
+        }
+    }
+
+    // ---------------------------------------------------------------- 绑定
     fun start(owner: LifecycleOwner, previewView: PreviewView, listener: Listener) {
+        this.owner = owner
+        this.previewView = previewView
+        this.listener = listener
+
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             val p = try {
@@ -133,96 +210,128 @@ class CameraEngine(private val context: Context) {
             }
             provider = p
             try {
-                // 先清掉旧绑定：避免上一个实例没释放导致的 "Camera is already in use"
                 p.unbindAll()
-
-                lensLabel = "默认后置"
-
-                // PreviewView 必须在绑定前拿到 surfaceProvider，否则取景器永远黑
-                val preview = Preview.Builder().build().also {
-                    it.setSurfaceProvider(previewView.surfaceProvider)
-                }
-                // 分辨率交给 CameraX 自己按屏幕选，不写死宽高比（写死在某些机型会绑不上）
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                    .build()
-                analysis.setAnalyzer(executor) { proxy -> handleFrame(proxy, listener) }
-                imageAnalysis = analysis
-
-                val cam = p.bindToLifecycle(
-                    owner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    analysis,
+                lensList = scanBackLenses(p)
+                Log.i(
+                    TAG,
+                    "后置镜头 ${lensList.size} 颗: " + lensList.joinToString {
+                        "id=${it.id} ${"%.2f".format(it.focal)}mm z≥${it.minZoom} → ${it.label}/${it.name}"
+                    }
                 )
-                camera = cam
-                camera2Control = Camera2CameraControl.from(cam.cameraControl)
-
-                // 绑定成功立刻压到物理最广：0.5x 超广角对 SfM 重叠度帮助最大。
-                // zoomState 在首帧之前可能是 null，这里一律兜底 1x，绝不 !!
-                val zoomState = cam.cameraInfo.zoomState.value
-                val minZoom = zoomState?.minZoomRatio ?: 1.0f
-                val maxZoom = zoomState?.maxZoomRatio ?: 1.0f
-                minZoomRatio = minZoom
-                maxZoomRatio = maxZoom
-                val target = minZoom.coerceIn(minZoom, maxZoom)
-                runCatching { cam.cameraControl.setZoomRatio(target) }
-                    .onFailure { Log.w(TAG, "初始变焦失败: ${it.message}") }
-                zoomRatio = target
-
-                cam.cameraInfo.zoomState.observe(owner) { zs ->
-                    minZoomRatio = zs.minZoomRatio
-                    maxZoomRatio = zs.maxZoomRatio
-                    zoomRatio = zs.zoomRatio
-                    listener.onInfo(describeLens())
-                }
-
-                listener.onInfo("镜头：$lensLabel ｜ 点画面锁定曝光")
+                // 默认压到最广那颗（超广角），对 SfM 重叠度最友好
+                lensIndex = lensList.indexOfFirst { it.isUltra }.let { if (it >= 0) it else 0 }
+                bind(lensList.getOrNull(lensIndex)?.id)
             } catch (e: Exception) {
                 Log.e(TAG, "相机启动失败", e)
-                // 必须让用户看见原因，绝不能静默黑屏
                 listener.onInfo("相机启动失败：${e.message ?: e.javaClass.simpleName}")
             }
         }, mainExecutor)
     }
 
-    private fun describeLens(): String {
-        val wide = if (minZoomRatio < 0.99f) "（含超广角 ${"%.1f".format(minZoomRatio)}x）" else "（${"%.0f".format(minZoomRatio)}x）"
-        return "镜头 $lensLabel$wide ｜ 点击=锁定曝光"
+    /**
+     * 用指定物理镜头重绑 Preview + ImageAnalysis。
+     *
+     * cameraId 为 null 时退回 `DEFAULT_BACK_CAMERA`（单摄机型的正常路径）。
+     * 任何异常都必须把 message 回给 UI —— 静默黑屏是最难查的故障。
+     */
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun bind(cameraId: String?) {
+        val p = provider ?: return
+        val own = owner ?: return
+        val pv = previewView ?: return
+        val cb = listener ?: return
+
+        try {
+            p.unbindAll()
+            imageAnalysis?.clearAnalyzer()
+
+            val selector = if (cameraId != null) {
+                CameraSelector.Builder()
+                    .addCameraFilter { infos ->
+                        infos.filter { info ->
+                            runCatching {
+                                Camera2CameraInfo.from(info).cameraId == cameraId
+                            }.getOrDefault(false)
+                        }
+                    }
+                    .build()
+            } else {
+                CameraSelector.DEFAULT_BACK_CAMERA
+            }
+
+            // PreviewView 必须在绑定前拿到 surfaceProvider
+            val preview = Preview.Builder().build().also {
+                it.setSurfaceProvider(pv.surfaceProvider)
+            }
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                .build()
+            analysis.setAnalyzer(executor) { proxy -> handleFrame(proxy, cb) }
+            imageAnalysis = analysis
+
+            val cam = p.bindToLifecycle(own, selector, preview, analysis)
+            camera = cam
+            camera2Control = Camera2CameraControl.from(cam.cameraControl)
+
+            // 绑定后读一次变焦能力，首帧前可能为 null，一律兜底 1x，绝不 !!
+            val zs = cam.cameraInfo.zoomState.value
+            minZoomRatio = zs?.minZoomRatio ?: 1f
+            maxZoomRatio = zs?.maxZoomRatio ?: 1f
+            runCatching { cam.cameraControl.setZoomRatio(minZoomRatio) }
+                .onFailure { Log.w(TAG, "初始变焦失败: ${it.message}") }
+            zoomRatio = minZoomRatio
+
+            currentLens()?.let { onLensChanged?.invoke(it) }
+            cb.onInfo(describeCurrent())
+        } catch (e: Exception) {
+            Log.e(TAG, "相机绑定失败", e)
+            cb.onInfo("相机启动失败：${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /** 切到下一颗后置镜头（循环）。单摄机型退回数字变焦。 */
+    fun switchLens(): Lens? {
+        if (lensList.size < 2) {
+            // 单摄：没有物理镜头可换，只在 1x 与最广之间来回
+            val zs = camera?.cameraInfo?.zoomState?.value
+            val minZ = zs?.minZoomRatio ?: 1f
+            val maxZ = zs?.maxZoomRatio ?: 1f
+            val next = if (zoomRatio > minZ + 0.05f) minZ else 1f
+            runCatching { camera?.cameraControl?.setZoomRatio(next.coerceIn(minZ, maxZ)) }
+            zoomRatio = next
+            listener?.onInfo(
+                if (next <= minZ + 0.05f) "这机器只有一颗后置，已切到最广 ${"%.1f".format(minZ)}x"
+                else "这机器只有一颗后置，已切回 1x"
+            )
+            return currentLens()
+        }
+        lensIndex = (lensIndex + 1) % lensList.size
+        val lens = lensList[lensIndex]
+        bind(lens.id)
+        return lens
+    }
+
+    private fun describeCurrent(): String {
+        val lens = currentLens()
+            ?: return "相机就绪（未识别到后置镜头）"
+        val zoom = if (minZoomRatio < 0.99f) " ｜ 最广 ${"%.1f".format(minZoomRatio)}x" else ""
+        return "${lens.name} (ID: ${lens.id}, ${"%.2f".format(lens.focal)}mm)$zoom"
+    }
+
+    /** 按钮上应该显示的倍率文字（物理镜头切换和纯数字变焦两条路径统一走这里）。 */
+    fun currentLabel(): String {
+        if (lensList.size >= 2) return currentLens()?.label ?: "1x"
+        return if (minZoomRatio < 0.99f && zoomRatio <= minZoomRatio + 0.05f) "0.5x" else "1x"
     }
 
     // ---------------------------------------------------------------- 变焦
-    /**
-     * 压到物理最广（useUltraWide=true）或回到 1x 主摄。
-     *
-     * zoomState 在相机刚绑定、还没出第一帧时可能是 null，这里一律按 1x 兜底，
-     * 绝不 `!!` 强解包 —— 之前「相机启动失败: null」就是这种空值炸出来的。
-     */
-    fun applyZoom(useUltraWide: Boolean) {
-        val cam = camera ?: return
-        val zoomState = cam.cameraInfo.zoomState.value
-        val minZoom = zoomState?.minZoomRatio ?: 1.0f
-        val maxZoom = zoomState?.maxZoomRatio ?: 1.0f
-        val target = if (useUltraWide) minZoom else 1.0f
-        val applied = target.coerceIn(minZoom, maxZoom)
-        runCatching { cam.cameraControl.setZoomRatio(applied) }
-            .onFailure { Log.w(TAG, "变焦失败: ${it.message}") }
-        zoomRatio = applied
-    }
-
-    /** 0.5x ⇄ 1x 切换，返回切换后的状态。 */
-    fun toggleLens(): Boolean {
-        ultraWide = !ultraWide
-        applyZoom(ultraWide)
-        return ultraWide
-    }
-
-    /** 切到物理最广视角（等价于用户点 0.5x）。 */
+    /** 纯数字变焦（物理镜头切换之外的手动微调）。 */
     fun zoomTo(ratio: Float) {
         val cam = camera ?: return
         val r = ratio.coerceIn(minZoomRatio, maxZoomRatio)
         runCatching { cam.cameraControl.setZoomRatio(r) }
+        zoomRatio = r
     }
 
     /** 把最近一帧缩成抓拍缩略图给 UI，和推流用的是同一张位图，不额外抓帧。 */
