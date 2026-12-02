@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var qrBox: View
     private lateinit var btnCancelQr: TextView
     private lateinit var btnManualIp: TextView
+    private lateinit var tvVersion: TextView
 
     private var engine: CameraEngine? = null
     private var client: StreamClient? = null
@@ -204,6 +205,10 @@ class MainActivity : ComponentActivity() {
         qrBox = findViewById(R.id.qr_box)
         btnCancelQr = findViewById(R.id.btn_cancel_qr)
         btnManualIp = findViewById(R.id.btn_manual_ip)
+        tvVersion = findViewById(R.id.tv_version)
+
+        // 版本号来自 build.gradle.kts 的 versionName，不在代码里写死
+        tvVersion.text = "v${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE}"
 
         previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
         tvHint.maxLines = 2

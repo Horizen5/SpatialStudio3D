@@ -1005,8 +1005,25 @@ async def ws_capture(ws: WebSocket) -> None:
 
 
 # ---------------------------------------------------------------- 扫码配对
-APK_PATH = DATA_DIR / "release" / "SpatialCapture-debug.apk"
+RELEASE_DIR = DATA_DIR / "release"
 PAIR_TARGET_FPS = 4.0     # 抽帧线程的上限：手机推 30 FPS，CPU 只处理 4 帧/秒
+
+
+def latest_apk() -> Optional[Path]:
+    """release/ 下按版本命名的安装包（SpatialCapture-v1.1.0.apk），取最新的那个。
+
+    以前文件名写死 SpatialCapture-debug.apk，一升级就得改服务端常量；
+    现在 Gradle 的 exportApk 任务负责按 versionName 导出，这里只认文件名前缀。
+    """
+    if not RELEASE_DIR.is_dir():
+        return None
+    apks = [
+        p for p in RELEASE_DIR.glob("SpatialCapture-*.apk")
+        if p.is_file() and ".prev." not in p.name
+    ]
+    if not apks:
+        return None
+    return max(apks, key=lambda p: p.stat().st_mtime)
 
 
 def _pair_payload() -> Dict[str, object]:
@@ -1038,15 +1055,16 @@ def api_qr_pairing() -> Dict[str, object]:
 @app.get("/api/download-apk")
 def api_download_apk():
     """局域网直接下发 Android 安装包（避免走外网）。"""
-    if not APK_PATH.exists():
+    apk = latest_apk()
+    if apk is None:
         return JSONResponse(
-            {"error": "APK 尚未编译", "path": str(APK_PATH)},
+            {"error": "APK 尚未编译", "dir": str(RELEASE_DIR)},
             status_code=404,
         )
     return FileResponse(
-        APK_PATH,
+        apk,
         media_type="application/vnd.android.package-archive",
-        filename="SpatialCapture-debug.apk",
+        filename=apk.name,
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )
 
