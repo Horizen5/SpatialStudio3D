@@ -1,0 +1,1053 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Spatial Studio 3D</title>
+<link rel="icon" href="/static/vendor/icon.svg" />
+<style>
+  /* ================= 设计令牌：Apple / Linear 极简毛玻璃 ================= */
+  :root {
+    --glass: rgba(255, 255, 255, 0.62);
+    --glass-strong: rgba(255, 255, 255, 0.86);
+    --stroke: rgba(15, 20, 30, 0.08);
+    --stroke-soft: rgba(15, 20, 30, 0.05);
+    --text: #0d1117;
+    --text-2: #5b6472;
+    --text-3: #8b95a4;
+    --accent: #2f6bff;
+    --accent-soft: rgba(47, 107, 255, 0.12);
+    --ok: #17a34a;
+    --warn: #d97706;
+    --err: #dc2626;
+    --shadow: 0 18px 50px -18px rgba(16, 24, 40, 0.28), 0 2px 8px -2px rgba(16, 24, 40, 0.08);
+    --radius: 20px;
+    --blur: blur(20px) saturate(180%);
+    --bg: #eef1f6;
+  }
+  html[data-theme="dark"] {
+    --glass: rgba(24, 27, 33, 0.62);
+    --glass-strong: rgba(22, 25, 31, 0.9);
+    --stroke: rgba(255, 255, 255, 0.10);
+    --stroke-soft: rgba(255, 255, 255, 0.06);
+    --text: #f2f4f8;
+    --text-2: #a7b0bd;
+    --text-3: #737d8c;
+    --accent: #6f9bff;
+    --accent-soft: rgba(111, 155, 255, 0.16);
+    --ok: #34d399;
+    --shadow: 0 18px 50px -18px rgba(0, 0, 0, 0.7), 0 2px 8px -2px rgba(0, 0, 0, 0.4);
+    --bg: #0b0d11;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body {
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable",
+          "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    transition: background .45s ease, color .3s ease;
+    user-select: none;
+  }
+  /* 背景：两团极淡的光晕，让毛玻璃有东西可"折" */
+  body::before {
+    content: ""; position: fixed; inset: -20%;
+    background:
+      radial-gradient(38% 42% at 22% 18%, rgba(94, 140, 255, .22), transparent 70%),
+      radial-gradient(42% 40% at 82% 76%, rgba(150, 110, 255, .18), transparent 72%),
+      radial-gradient(30% 30% at 60% 30%, rgba(80, 220, 200, .12), transparent 70%);
+    filter: blur(10px); pointer-events: none; z-index: 0;
+  }
+  html[data-theme="dark"] body::before { opacity: .55; }
+
+  #stage { position: fixed; inset: 0; z-index: 1; display: block; }
+
+  /* ================= 通用毛玻璃 ================= */
+  .glass {
+    background: var(--glass);
+    -webkit-backdrop-filter: var(--blur);
+    backdrop-filter: var(--blur);
+    border: 1px solid var(--stroke);
+    box-shadow: var(--shadow);
+    border-radius: var(--radius);
+  }
+  .hud { position: fixed; z-index: 10; }
+  .hud-hide .hud { opacity: 0; pointer-events: none; transform: translateY(-4px); }
+  .hud { transition: opacity .35s ease, transform .35s ease; }
+
+  /* ================= 顶栏 ================= */
+  #topbar {
+    top: 18px; left: 18px; right: 18px; height: 56px;
+    display: flex; align-items: center; gap: 12px; padding: 0 12px 0 16px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.01em; }
+  .brand img { width: 22px; height: 22px; }
+  .brand small { display: block; font-weight: 500; font-size: 11px; color: var(--text-3); letter-spacing: 0; }
+  .grow { flex: 1; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px;
+    border-radius: 999px; border: 1px solid var(--stroke-soft);
+    background: var(--glass-strong); color: var(--text-2);
+    font-size: 12.5px; font-weight: 500; white-space: nowrap;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+  .dot.on { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+  .dot.busy { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  button, .btn {
+    appearance: none; border: 1px solid var(--stroke-soft); background: var(--glass-strong);
+    color: var(--text); height: 34px; padding: 0 14px; border-radius: 999px;
+    font: inherit; font-size: 13px; font-weight: 520; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 7px;
+    transition: transform .16s ease, background .2s ease, box-shadow .2s ease;
+  }
+  button:hover { transform: translateY(-1px); box-shadow: 0 8px 20px -10px rgba(16,24,40,.4); }
+  button:active { transform: translateY(0) scale(.98); }
+  button.primary { background: var(--accent); border-color: transparent; color: #fff; }
+  button.ghost { background: transparent; }
+  button.icon { width: 34px; padding: 0; justify-content: center; }
+  button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+
+  /* ================= 左侧房间抽屉 ================= */
+  #drawer {
+    top: 88px; left: 18px; bottom: 108px; width: 268px; padding: 14px;
+    display: flex; flex-direction: column; gap: 10px;
+    transform: translateX(0); transition: transform .38s cubic-bezier(.22,.9,.3,1), opacity .3s ease;
+  }
+  #drawer.collapsed { transform: translateX(-296px); opacity: 0; pointer-events: none; }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; }
+  .drawer-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); letter-spacing: .01em; }
+  #rooms { overflow: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+  #rooms::-webkit-scrollbar { width: 6px; }
+  #rooms::-webkit-scrollbar-thumb { background: var(--stroke); border-radius: 3px; }
+  .room {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px;
+    border: 1px solid transparent; cursor: pointer; transition: background .2s, border-color .2s;
+  }
+  .room:hover { background: var(--accent-soft); }
+  .room.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+  .room .rn { flex: 1; min-width: 0; }
+  .room .rn b { display: block; font-size: 13px; font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .room .rn span { font-size: 11.5px; color: var(--text-3); }
+  .room .acts { display: flex; gap: 2px; opacity: 0; transition: opacity .2s; }
+  .room:hover .acts { opacity: 1; }
+  .room .acts button { width: 24px; height: 24px; border: none; background: transparent; padding: 0; font-size: 13px; }
+  .empty { color: var(--text-3); font-size: 12.5px; text-align: center; padding: 22px 8px; line-height: 1.7; }
+
+  /* ================= 底部 Dock ================= */
+  #dock {
+    left: 50%; bottom: 20px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 6px; padding: 7px;
+    border-radius: 999px; max-width: min(860px, calc(100vw - 36px));
+  }
+  #bookmarks { display: flex; gap: 4px; overflow-x: auto; max-width: 520px; padding: 0 4px; }
+  #bookmarks::-webkit-scrollbar { height: 0; }
+  .bm {
+    height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--stroke-soft);
+    background: transparent; font-size: 12.5px; color: var(--text-2); cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .bm:hover { background: var(--accent-soft); color: var(--text); }
+  .bm .x { opacity: .5; font-size: 11px; }
+  .bm .x:hover { opacity: 1; color: var(--err); }
+  .sep { width: 1px; height: 22px; background: var(--stroke); margin: 0 4px; }
+
+  /* ================= 进度卡片 ================= */
+  #progress {
+    left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.96);
+    width: min(420px, calc(100vw - 40px)); padding: 22px 24px;
+    opacity: 0; pointer-events: none; transition: opacity .35s ease, transform .35s cubic-bezier(.22,.9,.3,1);
+  }
+  #progress.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  #progress h2 { margin: 0 0 4px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+  #progress .sub { color: var(--text-3); font-size: 12.5px; margin-bottom: 16px; }
+  .steps { display: flex; flex-direction: column; gap: 9px; margin-bottom: 16px; }
+  .step { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-3); }
+  .step .bul { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--stroke);
+               display: grid; place-items: center; font-size: 9px; }
+  .step.active { color: var(--text); font-weight: 520; }
+  .step.active .bul { border-color: var(--accent); background: var(--accent-soft); }
+  .step.done { color: var(--text-2); }
+  .step.done .bul { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .bar { height: 6px; border-radius: 999px; background: var(--stroke-soft); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; border-radius: 999px;
+             background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #a06bff));
+             transition: width .4s ease; }
+  #progress .pct { display: flex; justify-content: space-between; margin-top: 8px; font-size: 12px; color: var(--text-3); }
+
+  /* ================= 扫码弹窗 ================= */
+  #scrim {
+    position: fixed; inset: 0; z-index: 30; background: rgba(10, 14, 22, .28);
+    -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+    opacity: 0; pointer-events: none; transition: opacity .3s ease;
+  }
+  #scrim.show { opacity: 1; pointer-events: auto; }
+  #qrCard {
+    position: fixed; z-index: 31; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.94);
+    width: min(380px, calc(100vw - 40px)); padding: 26px; text-align: center;
+    opacity: 0; pointer-events: none; transition: opacity .3s ease, transform .35s cubic-bezier(.22,.9,.3,1);
+  }
+  #qrCard.show { opacity: 1; pointer-events: auto; transform: translate(-50%, -50%) scale(1); }
+  #qrCard h2 { margin: 0 0 6px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+  #qrCard p { margin: 0 0 18px; color: var(--text-3); font-size: 12.5px; line-height: 1.65; }
+  #qrWrap { background: #fff; border-radius: 16px; padding: 12px; display: inline-block;
+            box-shadow: 0 10px 30px -14px rgba(16,24,40,.4); }
+  #qrWrap img { display: block; width: 210px; height: 210px; border-radius: 6px; }
+  #qrUrl { margin: 14px 0 0; font-size: 12px; color: var(--text-2); word-break: break-all;
+           font-family: ui-monospace, "SF Mono", Consolas, monospace; }
+  .qr-actions { display: flex; gap: 8px; justify-content: center; margin-top: 16px; }
+  .hint { margin-top: 14px; font-size: 11.5px; color: var(--text-3); line-height: 1.7; text-align: left;
+          padding: 10px 12px; border-radius: 12px; background: var(--stroke-soft); }
+
+  /* ================= Toast ================= */
+  #toasts { position: fixed; z-index: 40; left: 50%; bottom: 96px; transform: translateX(-50%);
+            display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+  .toast {
+    padding: 9px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
+    background: var(--glass-strong); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+    border: 1px solid var(--stroke); box-shadow: var(--shadow); color: var(--text);
+    animation: toastIn .3s cubic-bezier(.22,.9,.3,1);
+  }
+  .toast.err { color: var(--err); }
+  .toast.ok { color: var(--ok); }
+  @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
+
+  /* ================= 空态 / 拖拽层 ================= */
+  #empty {
+    position: fixed; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    text-align: center; color: var(--text-3); pointer-events: none; transition: opacity .4s ease;
+  }
+  #empty img { width: 76px; height: 76px; opacity: .5; margin-bottom: 14px; }
+  #empty b { display: block; color: var(--text-2); font-size: 15px; font-weight: 560; margin-bottom: 6px; }
+  #empty span { font-size: 12.5px; }
+  #empty.hide { opacity: 0; }
+  #drop {
+    position: fixed; inset: 14px; z-index: 35; border-radius: 26px; display: grid; place-items: center;
+    border: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    color: var(--accent); font-size: 15px; font-weight: 560;
+    opacity: 0; pointer-events: none; transition: opacity .2s ease;
+  }
+  #drop.show { opacity: 1; }
+
+  #fatal {
+    position: fixed; inset: 0; z-index: 60; display: none; place-items: center; padding: 32px;
+    background: var(--bg); color: var(--text); text-align: center; line-height: 1.8;
+  }
+  #fatal.show { display: grid; }
+  #fatal code { font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+                background: var(--stroke-soft); padding: 2px 6px; border-radius: 6px; }
+
+  @media (max-width: 720px) {
+    #drawer { width: 220px; }
+    #topbar { top: 10px; left: 10px; right: 10px; height: 52px; padding: 0 10px; }
+    .brand small { display: none; }
+    #bookmarks { max-width: 180px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<!-- ============ 顶栏 ============ -->
+<div id="topbar" class="glass hud">
+  <div class="brand">
+    <img src="/static/vendor/icon.svg" alt="" />
+    <div>Spatial Studio 3D<small>无线 3D 高斯泼溅重建</small></div>
+  </div>
+  <div class="grow"></div>
+  <div class="pill" id="pillState"><i class="dot" id="dotPhone"></i><span id="txtState">未连接手机</span></div>
+  <div class="pill" id="pillGpu" title="AMD 显卡 Vulkan 训练后端">GPU 待命</div>
+  <button class="icon" id="btnTheme" title="切换主题 (T)">◐</button>
+  <button class="icon" id="btnDrawer" title="房间列表 (L)">☰</button>
+  <button class="primary" id="btnConnect"><i class="dot" id="dotConnect"></i>连接手机</button>
+</div>
+
+<!-- ============ 左侧抽屉 ============ -->
+<aside id="drawer" class="glass hud">
+  <div class="drawer-head">
+    <h3>房间存档</h3>
+    <button class="icon" id="btnRefresh" title="刷新">⟳</button>
+  </div>
+  <div id="rooms"><div class="empty">还没有房间。<br />点右上角「连接手机」开始第一次扫描。</div></div>
+</aside>
+
+<!-- ============ 底部 Dock ============ -->
+<div id="dock" class="glass hud">
+  <button class="icon" id="btnReset" title="复位视角 (R)">⌂</button>
+  <div class="sep"></div>
+  <div id="bookmarks"></div>
+  <button class="bm" id="btnAddBm" title="把当前视角存为书签">＋ 视角</button>
+  <div class="sep"></div>
+  <button class="icon" id="btnImport" title="导入 .sog / .ply / .mp4">⤓</button>
+</div>
+
+<!-- ============ 进度卡片 ============ -->
+<div id="progress" class="glass hud">
+  <h2 id="pgTitle">正在重建</h2>
+  <div class="sub" id="pgSub">保持窗口开启，完成后会自动载入</div>
+  <div class="steps" id="pgSteps"></div>
+  <div class="bar"><i id="pgBar"></i></div>
+  <div class="pct"><span id="pgMsg">准备中…</span><span id="pgPct">0%</span></div>
+</div>
+
+<!-- ============ 扫码弹窗 ============ -->
+<div id="scrim"></div>
+<div id="qrCard" class="glass">
+  <h2>连接手机</h2>
+  <p>手机连上同一个 5GHz Wi-Fi，扫描下方二维码即可开始。<br />无需安装任何 App。</p>
+  <div id="qrWrap"><img id="qrImg" alt="扫码连接" /></div>
+  <div id="qrUrl">正在获取地址…</div>
+  <div class="qr-actions">
+    <button class="primary" id="btnCopy">复制链接</button>
+    <button class="ghost" id="btnQrClose">关闭</button>
+  </div>
+  <div class="hint">
+    首次打开会提示「连接不是私密连接」——这是本机自签名证书，属正常现象。<br />
+    点「高级 → 继续前往」即可解锁 <b>0.5x 超广角</b>。
+  </div>
+</div>
+
+<div id="toasts"></div>
+<div id="drop">松手即可载入</div>
+
+<div id="empty">
+  <img src="/static/vendor/icon.svg" alt="" />
+  <b>还没有载入房间</b>
+  <span>扫码扫一圈，或把 .mp4 / .sog / .ply 拖进窗口</span>
+</div>
+
+<div id="fatal">
+  <div>
+    <h2 style="margin:0 0 10px">3D 渲染不可用</h2>
+    <p id="fatalMsg">浏览器没有拿到 WebGL2 上下文。</p>
+    <p style="color:var(--text-3);font-size:12.5px">请更新显卡驱动，或在 <code>edge://settings</code> 里确认硬件加速已开启。</p>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "/static/vendor/three.module.js",
+    "three/addons/": "/static/vendor/three-addons/",
+    "@sparkjsdev/spark": "/static/vendor/spark.module.js"
+  }
+}
+</script>
+
+<script type="module">
+/* =====================================================================
+   Spatial Studio 3D · 工作台
+   ===================================================================== */
+import * as THREE from 'three';
+
+const $ = (id) => document.getElementById(id);
+const api = (p, opt) => fetch(p, opt).then(async (r) => {
+  const t = await r.text();
+  let d = null;
+  try { d = t ? JSON.parse(t) : null; } catch { d = { raw: t }; }
+  if (!r.ok) throw new Error((d && (d.detail || d.error)) || `HTTP ${r.status}`);
+  return d;
+});
+
+/* ---------------- 状态 ---------------- */
+const S = {
+  scenes: [],
+  current: null,          // 当前场景名
+  model: null,            // SplatMesh | Points
+  bookmarks: [],
+  phone: false,
+  mode: 'idle',
+  spark: false,           // Spark 是否可用
+  ws: null,
+  dirty: true,
+};
+
+/* ---------------- Toast ---------------- */
+function toast(msg, kind = '') {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = msg;
+  $('toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 2600);
+  setTimeout(() => el.remove(), 3000);
+}
+
+/* ---------------- 主题 ---------------- */
+const savedTheme = localStorage.getItem('ss3d-theme') || 'light';
+document.documentElement.dataset.theme = savedTheme;
+$('btnTheme').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('ss3d-theme', next);
+  renderer?.setClearColor(0x000000, 0);
+};
+
+/* =====================================================================
+   渲染内核
+   ===================================================================== */
+const canvas = $('stage');
+let renderer, scene, camera, sparkRenderer = null;
+
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+} catch (e) {
+  $('fatal').classList.add('show');
+  $('fatalMsg').textContent = String(e.message || e);
+  throw e;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.setClearColor(0x000000, 0);
+
+scene = new THREE.Scene();
+camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.01, 5000);
+
+// 轨道相机参数（自定义，不引 OrbitControls，方便和 WASD 共存）
+const cam = {
+  target: new THREE.Vector3(0, 0, 0),
+  yaw: Math.PI * 0.25, pitch: 0.32, dist: 4.2,
+  fly: null,
+};
+function applyCam() {
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  camera.position.set(
+    cam.target.x + cam.dist * cp * Math.sin(cam.yaw),
+    cam.target.y + cam.dist * sp,
+    cam.target.z + cam.dist * cp * Math.cos(cam.yaw),
+  );
+  camera.lookAt(cam.target);
+}
+applyCam();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* ---------------- 交互：左键旋转 / 右键平移 / 滚轮缩放 ---------------- */
+let drag = null;
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  drag = { x: e.clientX, y: e.clientY, btn: e.button };
+  cam.fly = null;
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.btn === 0) {
+    cam.yaw -= dx * 0.005;
+    cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch + dy * 0.005));
+  } else {
+    const scale = cam.dist * 0.0018;
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+    cam.target.addScaledVector(right, -dx * scale).addScaledVector(up, dy * scale);
+  }
+  applyCam();
+});
+canvas.addEventListener('pointerup', (e) => { drag = null; try { canvas.releasePointerCapture(e.pointerId); } catch {} });
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  cam.dist = Math.max(0.25, Math.min(400, cam.dist * (1 + Math.sign(e.deltaY) * 0.12)));
+  applyCam();
+}, { passive: false });
+
+/* ---------------- WASD 第一人称漫游 ---------------- */
+const keys = new Set();
+addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (k === 'h') { document.body.classList.toggle('hud-hide'); return; }
+  if (k === 't') { $('btnTheme').click(); return; }
+  if (k === 'l') { $('btnDrawer').click(); return; }
+  if (k === 'r') { resetView(); return; }
+  if (k === 'escape') { closeQr(); return; }
+  keys.add(k);
+});
+addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+addEventListener('blur', () => keys.clear());
+
+const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _move = new THREE.Vector3();
+function tickMove(dt) {
+  if (!keys.size) return;
+  const speed = (keys.has('shift') ? 6.0 : 1.8) * dt * Math.max(cam.dist * 0.35, 0.4);
+  _fwd.set(0, 0, 0);
+  _right.set(0, 0, 0);
+  if (keys.has('w')) _fwd.z += 1;
+  if (keys.has('s')) _fwd.z -= 1;
+  if (keys.has('a')) _right.x -= 1;
+  if (keys.has('d')) _right.x += 1;
+  if (keys.has('q')) _move.y -= 1;
+  if (keys.has('e')) _move.y += 1;
+  if (!_fwd.length() && !_right.length() && !_move.length()) return;
+
+  const f = new THREE.Vector3(); camera.getWorldDirection(f);
+  const r = new THREE.Vector3().crossVectors(f, camera.up).normalize();
+  const delta = new THREE.Vector3()
+    .addScaledVector(f, _fwd.z * speed)
+    .addScaledVector(r, _right.x * speed)
+    .addScaledVector(camera.up, _move.y * speed);
+  cam.target.add(delta);
+  camera.position.add(delta);
+  _move.set(0, 0, 0);
+  cam.dist = camera.position.distanceTo(cam.target);
+  applyCam();
+}
+
+/* ---------------- 书签飞行 ---------------- */
+function flyTo(pos, target, dur = 900) {
+  cam.fly = {
+    t0: performance.now(), dur,
+    from: { p: camera.position.clone(), t: cam.target.clone() },
+    to: { p: new THREE.Vector3(...pos), t: new THREE.Vector3(...target) },
+  };
+}
+function stepFly(now) {
+  if (!cam.fly) return;
+  const k = Math.min(1, (now - cam.fly.t0) / cam.fly.dur);
+  const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; // easeInOutCubic
+  camera.position.lerpVectors(cam.fly.from.p, cam.fly.to.p, e);
+  cam.target.lerpVectors(cam.fly.from.t, cam.fly.to.t, e);
+  camera.lookAt(cam.target);
+  cam.dist = camera.position.distanceTo(cam.target);
+  const dir = camera.position.clone().sub(cam.target);
+  cam.yaw = Math.atan2(dir.x, dir.z);
+  cam.pitch = Math.asin(Math.max(-1, Math.min(1, dir.y / (dir.length() || 1))));
+  if (k >= 1) cam.fly = null;
+}
+
+/* =====================================================================
+   Spark（3DGS 渲染）；不可用时退化为点云
+   ===================================================================== */
+let SparkNS = null;
+async function initSpark() {
+  try {
+    SparkNS = await import('@sparkjsdev/spark');
+    sparkRenderer = new SparkNS.SparkRenderer({ renderer });
+    scene.add(sparkRenderer);
+    S.spark = true;
+    $('pillGpu').textContent = 'Spark · 3DGS';
+    console.log('[spark] ready');
+  } catch (e) {
+    console.warn('[spark] unavailable, fallback to points:', e);
+    $('pillGpu').textContent = '点云模式';
+  }
+}
+
+/* ---------------- PLY 解析（3DGS / 普通点云都能吃） ---------------- */
+async function parsePly(buf) {
+  const view = new DataView(buf);
+  const dec = new TextDecoder('ascii');
+  let off = 0, header = '';
+  while (off < buf.byteLength) {
+    const line = dec.decode(new Uint8Array(buf, off, Math.min(200, buf.byteLength - off)));
+    const nl = line.indexOf('\n');
+    const seg = line.slice(0, nl < 0 ? line.length : nl + 1);
+    header += seg; off += seg.length;
+    if (seg.trim() === 'end_header') break;
+  }
+  const lines = header.split(/\r?\n/);
+  let vertexCount = 0;
+  const props = [];
+  let inVertex = false, fmt = 'ascii';
+  for (const raw of lines) {
+    const l = raw.trim();
+    if (l.startsWith('format')) fmt = l.split(/\s+/)[1];
+    if (l.startsWith('element vertex')) { vertexCount = parseInt(l.split(/\s+/)[2], 10); inVertex = true; continue; }
+    if (l.startsWith('element ')) { inVertex = false; continue; }
+    if (inVertex && l.startsWith('property')) {
+      const t = l.split(/\s+/);
+      props.push({ type: t[1], name: t[3] });
+    }
+  }
+  if (fmt !== 'binary_little_endian') throw new Error('仅支持 binary_little_endian PLY');
+  const typeSize = { float: 4, float32: 4, double: 8, uchar: 1, uint8: 1, int: 4, int32: 4, short: 2, ushort: 2 };
+  let stride = 0;
+  for (const p of props) { p.off = stride; stride += typeSize[p.type] || 4; }
+
+  const pos = new Float32Array(vertexCount * 3);
+  const col = new Uint8Array(vertexCount * 3);
+  const get = (dv, o, t) => t === 'double' ? dv.getFloat64(o, true)
+    : (t === 'uchar' || t === 'uint8') ? dv.getUint8(o)
+    : t === 'int' || t === 'int32' ? dv.getInt32(o, true) : dv.getFloat32(o, true);
+
+  const byName = Object.fromEntries(props.map((p) => [p.name, p]));
+  const hasDC = byName['f_dc_0'] !== undefined;
+  const SH_C0 = 0.28209479177387814;
+
+  for (let i = 0; i < vertexCount; i++) {
+    const base = off + i * stride;
+    pos[i * 3] = get(view, base + byName['x'].off, byName['x'].type);
+    pos[i * 3 + 1] = get(view, base + byName['y'].off, byName['y'].type);
+    pos[i * 3 + 2] = get(view, base + byName['z'].off, byName['z'].type);
+    let r, g, b;
+    if (hasDC) {
+      r = 0.5 + SH_C0 * get(view, base + byName['f_dc_0'].off, 'float');
+      g = 0.5 + SH_C0 * get(view, base + byName['f_dc_1'].off, 'float');
+      b = 0.5 + SH_C0 * get(view, base + byName['f_dc_2'].off, 'float');
+    } else if (byName['red']) {
+      const isByte = byName['red'].type === 'uchar' || byName['red'].type === 'uint8';
+      const sc = isByte ? 1 : 255;
+      r = get(view, base + byName['red'].off, byName['red'].type) * sc;
+      g = get(view, base + byName['green'].off, byName['green'].type) * sc;
+      b = get(view, base + byName['blue'].off, byName['blue'].type) * sc;
+    } else { r = g = b = 190; }
+    col[i * 3] = Math.max(0, Math.min(255, r * 255));
+    col[i * 3 + 1] = Math.max(0, Math.min(255, g * 255));
+    col[i * 3 + 2] = Math.max(0, Math.min(255, b * 255));
+  }
+  return { pos, col, count: vertexCount };
+}
+
+async function loadAsPoints(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`模型下载失败 HTTP ${res.status}`);
+  const buf = await res.arrayBuffer();
+  const { pos, col, count } = await parsePly(buf);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col.map((v) => v / 255)), 3));
+  geo.computeBoundingSphere();
+  const mat = new THREE.PointsMaterial({
+    size: Math.max(0.004, (geo.boundingSphere?.radius || 1) * 0.0025),
+    vertexColors: true, sizeAttenuation: true, transparent: true, opacity: 0.95,
+    depthWrite: true,
+  });
+  const pts = new THREE.Points(geo, mat);
+  return { obj: pts, radius: geo.boundingSphere?.radius || 1, count };
+}
+
+async function loadModel(url, name) {
+  clearModel();
+  $('empty').classList.add('hide');
+
+  // 1) 首选 Spark（能直读 .sog / .spz / .ply）
+  if (S.spark && SparkNS) {
+    try {
+      const mesh = new SparkNS.SplatMesh({ url });
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('Spark 加载超时')), 20000);
+        mesh.initialized?.then?.(() => { clearTimeout(t); resolve(); }) ?? (clearTimeout(t), resolve());
+      });
+      scene.add(mesh);
+      S.model = mesh;
+      frameObject(mesh);
+      setRoomsActive(name);
+      return;
+    } catch (e) {
+      console.warn('[spark] load failed, fallback:', e);
+    }
+  }
+  // 2) 兜底：自己解析 PLY 画点云
+  try {
+    const { obj, radius, count } = await loadAsPoints(url);
+    scene.add(obj);
+    S.model = obj;
+    cam.dist = Math.max(1.2, radius * 2.4);
+    cam.target.set(0, 0, 0);
+    applyCam();
+    setRoomsActive(name);
+    toast(`已载入 ${count.toLocaleString()} 个点`, 'ok');
+  } catch (e) {
+    toast('模型载入失败：' + e.message, 'err');
+    $('empty').classList.remove('hide');
+  }
+}
+
+function frameObject(obj) {
+  const box = new THREE.Box3();
+  try { box.setFromObject(obj); } catch { }
+  if (box.isEmpty()) { cam.dist = 4; cam.target.set(0, 0, 0); applyCam(); return; }
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  cam.target.copy(sphere.center);
+  cam.dist = Math.max(0.4, sphere.radius * 2.3);
+  applyCam();
+}
+
+function clearModel() {
+  if (!S.model) return;
+  scene.remove(S.model);
+  S.model.traverse?.((o) => {
+    o.geometry?.dispose?.();
+    if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
+    else o.material?.dispose?.();
+  });
+  S.model.dispose?.();
+  S.model = null;
+}
+
+function resetView() {
+  if (S.model) frameObject(S.model);
+  else { cam.target.set(0, 0, 0); cam.dist = 4.2; cam.pitch = 0.32; cam.yaw = Math.PI * 0.25; applyCam(); }
+}
+
+/* =====================================================================
+   场景 / 房间
+   ===================================================================== */
+function fmtTime(ts) {
+  const d = new Date(ts * 1000);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function renderRooms() {
+  const box = $('rooms');
+  if (!S.scenes.length) {
+    box.innerHTML = '<div class="empty">还没有房间。<br />点右上角「连接手机」开始第一次扫描。</div>';
+    return;
+  }
+  box.innerHTML = '';
+  for (const s of S.scenes) {
+    const el = document.createElement('div');
+    el.className = 'room' + (s.name === S.current ? ' active' : '');
+    const ready = (s.status === 'READY' || s.status === 'DONE') && (s.model || s.model_ply);
+    el.innerHTML = `
+      <div class="rn"><b>${s.name}</b><span>${s.frames || 0} 帧 · ${ready ? '已重建' : (s.status || '待处理')} · ${fmtTime(s.created)}</span></div>
+      <div class="acts">
+        <button title="重命名">✎</button>
+        <button title="删除">🗑</button>
+      </div>`;
+    el.onclick = (e) => {
+      if (e.target.tagName === 'BUTTON') return;
+      openScene(s.name);
+    };
+    el.querySelector('.acts button:nth-child(1)').onclick = async (e) => {
+      e.stopPropagation();
+      const nn = prompt('新名称（字母/数字/下划线）', s.name);
+      if (!nn || nn === s.name) return;
+      try { await api(`/api/scenes/${encodeURIComponent(s.name)}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: nn }) }); toast('已重命名', 'ok'); refreshScenes(); }
+      catch (err) { toast(err.message, 'err'); }
+    };
+    el.querySelector('.acts button:nth-child(2)').onclick = async (e) => {
+      e.stopPropagation();
+      if (!confirm(`删除房间「${s.name}」？该操作不可恢复。`)) return;
+      try {
+        await api(`/api/scenes/${encodeURIComponent(s.name)}`, { method: 'DELETE' });
+        if (S.current === s.name) { clearModel(); S.current = null; $('empty').classList.remove('hide'); renderBookmarks(); }
+        toast('已删除', 'ok'); refreshScenes();
+      } catch (err) { toast(err.message, 'err'); }
+    };
+    box.appendChild(el);
+  }
+}
+
+function setRoomsActive(name) {
+  S.current = name;
+  renderRooms();
+  const s = S.scenes.find((x) => x.name === name);
+  S.bookmarks = (s && s.bookmarks) || [];
+  renderBookmarks();
+}
+
+async function refreshScenes() {
+  try {
+    const d = await api('/api/scenes');
+    S.scenes = d.scenes || [];
+    renderRooms();
+  } catch (e) { /* 服务还没起来 */ }
+}
+
+async function openScene(name) {
+  const s = S.scenes.find((x) => x.name === name);
+  if (!s) return;
+  S.current = name;
+  S.bookmarks = s.bookmarks || [];
+  renderRooms(); renderBookmarks();
+  if (!s.model && !s.model_ply) { toast('该房间还没有模型，可点重建', ''); return; }
+  await loadModel(`/api/scenes/${encodeURIComponent(name)}/model`, name);
+}
+
+/* ---------------- 书签 ---------------- */
+function renderBookmarks() {
+  const box = $('bookmarks');
+  box.innerHTML = '';
+  if (!S.bookmarks.length) {
+    box.innerHTML = '<span style="color:var(--text-3);font-size:12px;padding:0 8px">存几个常用视角 →</span>';
+    return;
+  }
+  for (const b of S.bookmarks) {
+    const el = document.createElement('button');
+    el.className = 'bm';
+    el.innerHTML = `<span>${b.name}</span><span class="x">×</span>`;
+    el.onclick = (e) => {
+      if (e.target.classList.contains('x')) {
+        api(`/api/scenes/${encodeURIComponent(S.current)}/bookmarks/${b.id}`, { method: 'DELETE' })
+          .then((d) => { S.bookmarks = d.bookmarks; renderBookmarks(); toast('书签已删除'); })
+          .catch((err) => toast(err.message, 'err'));
+        return;
+      }
+      flyTo(b.position, b.target);
+    };
+    box.appendChild(el);
+  }
+}
+
+$('btnAddBm').onclick = async () => {
+  if (!S.current) { toast('先载入一个房间', 'err'); return; }
+  const name = prompt('书签名称', `视角 ${S.bookmarks.length + 1}`);
+  if (!name) return;
+  try {
+    const d = await api(`/api/scenes/${encodeURIComponent(S.current)}/bookmarks`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, position: camera.position.toArray(), target: cam.target.toArray() }),
+    });
+    S.bookmarks = d.bookmarks; renderBookmarks(); toast('已保存视角', 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+};
+$('btnReset').onclick = resetView;
+$('btnRefresh').onclick = () => { refreshScenes(); toast('已刷新'); };
+$('btnDrawer').onclick = () => $('drawer').classList.toggle('collapsed');
+
+/* =====================================================================
+   进度卡片
+   ===================================================================== */
+const STEPS = [
+  ['EXTRACT', '关键帧采集'],
+  ['SFM', '位姿解算'],
+  ['TRAIN', 'AMD 显卡训练'],
+  ['COMPRESS', '模型压缩'],
+];
+function renderSteps(stage) {
+  const box = $('pgSteps');
+  const order = STEPS.map((s) => s[0]);
+  const idx = order.indexOf(stage);
+  box.innerHTML = STEPS.map(([k, label], i) => {
+    const cls = stage === 'DONE' || (idx >= 0 && i < idx) ? 'done' : (i === idx ? 'active' : '');
+    const mark = stage === 'DONE' || (idx >= 0 && i < idx) ? '✓' : (i + 1);
+    return `<div class="step ${cls}"><span class="bul">${mark}</span><span>${label}</span></div>`;
+  }).join('');
+}
+function showProgress(show) { $('progress').classList.toggle('show', show); }
+function setProgress(stage, pct, message) {
+  showProgress(true);
+  renderSteps(stage);
+  $('pgBar').style.width = `${Math.max(2, Math.min(100, pct))}%`;
+  $('pgPct').textContent = `${Math.round(pct)}%`;
+  $('pgMsg').textContent = message || '';
+  if (stage === 'DONE') {
+    $('pgTitle').textContent = '重建完成';
+    setTimeout(() => showProgress(false), 1600);
+  } else if (stage === 'FAILED') {
+    $('pgTitle').textContent = '重建失败';
+  } else {
+    $('pgTitle').textContent = '正在重建房间';
+  }
+}
+
+/* =====================================================================
+   扫码
+   ===================================================================== */
+let qrLoaded = false;
+async function openQr() {
+  $('scrim').classList.add('show');
+  $('qrCard').classList.add('show');
+  if (qrLoaded) return;
+  try {
+    const d = await api('/api/connection-info');
+    $('qrImg').src = d.qr;
+    $('qrUrl').textContent = d.capture_url;
+    $('qrUrl').dataset.url = d.capture_url;
+    qrLoaded = true;
+  } catch (e) {
+    $('qrUrl').textContent = '无法获取地址：' + e.message;
+  }
+}
+function closeQr() { $('scrim').classList.remove('show'); $('qrCard').classList.remove('show'); }
+$('btnConnect').onclick = openQr;
+$('btnQrClose').onclick = closeQr;
+$('scrim').onclick = closeQr;
+$('btnCopy').onclick = async () => {
+  const url = $('qrUrl').dataset.url || $('qrUrl').textContent;
+  try { await navigator.clipboard.writeText(url); toast('链接已复制', 'ok'); }
+  catch { toast('复制失败，请手动选择', 'err'); }
+};
+
+/* =====================================================================
+   状态刷新 & WebSocket
+   ===================================================================== */
+function setPhone(on, device) {
+  S.phone = on;
+  $('dotPhone').className = 'dot' + (on ? ' on' : '');
+  $('dotConnect').className = 'dot' + (on ? ' on' : '');
+  $('txtState').textContent = on
+    ? (device && device.model ? device.model : '手机已连接')
+    : '未连接手机';
+}
+
+async function refreshStatus() {
+  try {
+    const d = await api('/api/status');
+    setPhone(!!d.phone_connected, d.device);
+    if (d.pipeline && d.pipeline.stage && d.pipeline.stage !== 'IDLE') {
+      const st = d.pipeline.stage === 'FAILED' ? 'FAILED' : d.pipeline.stage;
+      setProgress(st, d.pipeline.pct || 0, d.pipeline.message);
+      if (st === 'DONE') showProgress(false);
+    }
+    if (d.scene && d.scene !== S.current && d.mode === 'capturing') {
+      S.current = d.scene;
+    }
+  } catch { /* 服务重启中 */ }
+}
+
+function connectWs() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/ws/studio`);
+  S.ws = ws;
+  ws.onopen = () => console.log('[ws] studio connected');
+  ws.onclose = () => setTimeout(connectWs, 1500);
+  ws.onerror = () => { try { ws.close(); } catch { } };
+  ws.onmessage = (ev) => {
+    let d;
+    try { d = JSON.parse(ev.data); } catch { return; }
+    const { event, payload } = d;
+    switch (event) {
+      case 'HELLO':
+      case 'STATUS':
+        setPhone(!!payload.phone_connected, payload.device);
+        break;
+      case 'PHONE_CONNECTED':
+        setPhone(true, payload);
+        closeQr();
+        toast('手机已连接，可以开始扫描', 'ok');
+        break;
+      case 'PHONE_DISCONNECTED':
+        setPhone(false);
+        toast('手机已断开');
+        break;
+      case 'HANDSHAKE':
+        setPhone(true, payload);
+        break;
+      case 'CAPTURE_START':
+        S.current = payload.scene;
+        setProgress('EXTRACT', 2, '等待关键帧…');
+        break;
+      case 'FRAME':
+        if (payload.progress !== undefined) {
+          setProgress('EXTRACT', Math.min(99, payload.progress * 100),
+            `已采集 ${payload.index} 帧`);
+        }
+        break;
+      case 'CAPTURE_DONE':
+        toast(`采集完成：${payload.frames} 帧`, 'ok');
+        setProgress('SFM', 3, '开始解算位姿');
+        break;
+      case 'PROGRESS':
+        setProgress(payload.stage, payload.pct, payload.message);
+        break;
+      case 'MODEL_READY':
+        setProgress('DONE', 100, '模型已生成');
+        refreshScenes().then(() => openScene(payload.scene));
+        toast('房间建好了，正在载入…', 'ok');
+        break;
+      case 'PIPELINE_FAILED':
+        setProgress('FAILED', 100, payload.error || '未知错误');
+        toast('重建失败：' + (payload.error || ''), 'err');
+        setTimeout(() => showProgress(false), 4000);
+        break;
+    }
+  };
+}
+
+/* =====================================================================
+   拖拽导入
+   ===================================================================== */
+const drop = $('drop');
+let dragDepth = 0;
+addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; drop.classList.add('show'); });
+addEventListener('dragleave', (e) => { e.preventDefault(); if (--dragDepth <= 0) drop.classList.remove('show'); });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', async (e) => {
+  e.preventDefault();
+  dragDepth = 0; drop.classList.remove('show');
+  const f = e.dataTransfer.files?.[0];
+  if (!f) return;
+  const lower = f.name.toLowerCase();
+
+  if (lower.endsWith('.mp4') || lower.endsWith('.mov') || lower.endsWith('.mkv')) {
+    toast('视频已接收，正在上传播放…');
+    const fd = new FormData();
+    fd.append('file', f);
+    try {
+      const d = await fetch(`/api/upload-video?target=65&steps=20000`, { method: 'POST', body: fd })
+        .then((r) => r.json());
+      if (!d.ok) throw new Error(d.detail || d.error || '上传失败');
+      S.current = d.scene;
+      setProgress('EXTRACT', 1, '正在抽帧');
+      toast('已开始重建', 'ok');
+    } catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+
+  if (lower.endsWith('.sog') || lower.endsWith('.ply') || lower.endsWith('.spz')) {
+    const url = URL.createObjectURL(f);
+    await loadModel(url, null);
+    toast('已载入本地模型');
+    return;
+  }
+  toast('不支持的文件类型', 'err');
+});
+
+$('btnImport').onclick = () => {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.sog,.ply,.spz,.mp4';
+  input.onchange = () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    const dt = new DataTransfer();
+    dt.items.add(f);
+    dispatchEvent(new DragEvent('drop', { dataTransfer: dt }));
+  };
+  input.click();
+};
+
+/* =====================================================================
+   启动
+   ===================================================================== */
+async function boot() {
+  await initSpark();
+  renderSteps('EXTRACT');
+  await refreshScenes();
+  connectWs();
+  refreshStatus();
+  setInterval(refreshStatus, 2500);
+
+  const q = new URLSearchParams(location.search);
+  if (q.get('qr')) openQr();
+  const openPath = q.get('open');
+  if (openPath) {
+    const lower = openPath.toLowerCase();
+    if (lower.endsWith('.mp4')) toast('已选择视频，请稍候…');
+    else {
+      await loadModel(`/api/local-model?path=${encodeURIComponent(openPath)}`, null);
+    }
+  }
+  // 有历史房间就自动开最后一个
+  const ready = S.scenes.find((s) => s.model || s.model_ply);
+  if (!openPath && ready) openScene(ready.name);
+}
+
+/* 渲染循环 */
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  stepFly(now);
+  tickMove(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+boot();
+</script>
+</body>
+</html>

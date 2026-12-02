@@ -1,0 +1,69 @@
+# ================= 依赖 / 构建产物 =================
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+*.spec.bak
+
+# ================= 工具链（体积巨大，setup_tools.py 自动下载） =================
+tools/
+!tools/.gitkeep
+
+# ================= 扫描数据与模型（用户数据，不入库） =================
+scenes/
+!scenes/.gitkeep
+
+# ================= 打包产物 =================
+SpatialStudio3D.exe
+*.exe
+*.dll
+*.pyd
+*.so
+
+# ================= 证书与密钥（绝不能入库） =================
+assets/cert.pem
+assets/key.pem
+*.pem
+*.key
+!web/vendor/*.pem
+
+# ================= 冒烟测试与日志 =================
+_smoke/
+_smoke_run.log
+*.log
+_archive_scenes/
+backup/
+*.sog
+*.ply
+*.splat
+*.glb
+logs/
+*.mp4
+*.mov
+smoke_test.mp4
+
+# ================= Android =================
+android_app/.gradle/
+android_app/build/
+android_app/app/build/
+android_app/local.properties
+android_app/.idea/
+android_app/.kotlin/
+android_app/captures/
+*.jks
+*.keystore
+*.apk.idsig
+
+# ================= 系统 / 编辑器 =================
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+.~*
+android_app/build_log.txt

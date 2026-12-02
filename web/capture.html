@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<meta name="theme-color" content="#0b0d11" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<title>Spatial Studio 3D · 扫描</title>
+<style>
+  :root {
+    --bg: #08090c;
+    --glass: rgba(255, 255, 255, .09);
+    --stroke: rgba(255, 255, 255, .16);
+    --text: #f4f6fa;
+    --text-2: rgba(244, 246, 250, .68);
+    --accent: #4d8dff;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #f87171;
+    --safe-b: env(safe-area-inset-bottom, 0px);
+    --safe-t: env(safe-area-inset-top, 0px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+  body {
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+          "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    color: var(--text); user-select: none; overscroll-behavior: none;
+  }
+  video#cam {
+    position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover;
+    background: #000; z-index: 0;
+  }
+  canvas#work { display: none; }
+
+  .glass {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    border: 1px solid var(--stroke);
+    border-radius: 18px;
+  }
+
+  /* ---------- 顶部 ---------- */
+  #top {
+    position: fixed; z-index: 10; left: 12px; right: 12px; top: calc(10px + var(--safe-t));
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  }
+  #top .t { flex: 1; min-width: 0; }
+  #top b { display: block; font-size: 13.5px; font-weight: 600; letter-spacing: -.01em; }
+  #top span { font-size: 11px; color: var(--text-2); display: block;
+              overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+    border-radius: 999px; background: rgba(255,255,255,.12); font-size: 11.5px; font-weight: 500;
+    white-space: nowrap;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #8b95a4; }
+  .dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(52,211,153,.22); }
+  .dot.busy { background: var(--warn); animation: pulse 1.1s infinite; }
+  @keyframes pulse { 50% { opacity: .3 } }
+
+  /* ---------- 准星 ---------- */
+  #reticle {
+    position: fixed; z-index: 5; left: 50%; top: 50%; width: 86px; height: 86px;
+    transform: translate(-50%, -50%); pointer-events: none; opacity: .55;
+  }
+  #reticle::before, #reticle::after {
+    content: ""; position: absolute; inset: 0; border-radius: 50%;
+    border: 1.5px solid rgba(255,255,255,.65);
+  }
+  #reticle::after { inset: 32px; border-color: rgba(255,255,255,.35); }
+
+  /* ---------- 左下：清晰度 + 镜头 ---------- */
+  #left {
+    position: fixed; z-index: 10; left: 12px; bottom: calc(122px + var(--safe-b));
+    display: flex; flex-direction: column; gap: 8px; width: 150px;
+  }
+  .meter { padding: 10px 12px; }
+  .meter label { font-size: 10.5px; color: var(--text-2); display: flex; justify-content: space-between; }
+  .meter .track { height: 5px; border-radius: 999px; background: rgba(255,255,255,.16); margin-top: 7px; overflow: hidden; }
+  .meter .fill { height: 100%; width: 0%; border-radius: 999px; background: var(--ok); transition: width .18s linear, background .3s; }
+  #lensSelect {
+    width: 100%; height: 34px; border-radius: 12px; border: 1px solid var(--stroke);
+    background: rgba(20,22,28,.72); color: var(--text); font: inherit; font-size: 12px;
+    padding: 0 8px; -webkit-appearance: none;
+  }
+
+  /* ---------- 底部：环形进度 + 控制 ---------- */
+  #ring {
+    position: fixed; z-index: 10; right: 14px; bottom: calc(128px + var(--safe-b));
+    width: 76px; height: 76px;
+  }
+  #ring svg { transform: rotate(-90deg); }
+  #ring .num {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    font-size: 15px; font-weight: 650; letter-spacing: -.02em;
+  }
+  #ring .num small { display: block; font-size: 8.5px; font-weight: 500; color: var(--text-2);
+                     text-align: center; margin-top: -3px; }
+
+  #thumbs {
+    position: fixed; z-index: 10; left: 12px; right: 12px; bottom: calc(74px + var(--safe-b));
+    display: flex; gap: 6px; overflow-x: auto; padding: 2px;
+  }
+  #thumbs::-webkit-scrollbar { height: 0; }
+  #thumbs img {
+    width: 42px; height: 56px; object-fit: cover; border-radius: 8px;
+    border: 1px solid var(--stroke); flex: 0 0 auto; animation: pop .28s ease;
+  }
+  @keyframes pop { from { transform: scale(.6); opacity: 0 } }
+
+  #controls {
+    position: fixed; z-index: 12; left: 12px; right: 12px; bottom: calc(12px + var(--safe-b));
+    display: flex; gap: 8px; padding: 8px;
+  }
+  #controls button {
+    flex: 1; height: 48px; border-radius: 14px; border: 1px solid var(--stroke);
+    background: rgba(255,255,255,.14); color: var(--text); font: inherit; font-size: 14px;
+    font-weight: 600; letter-spacing: .01em;
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    transition: transform .14s ease, background .2s;
+  }
+  #controls button:active { transform: scale(.97); }
+  #btnStart.rec { background: rgba(248,113,113,.9); border-color: transparent; }
+  #btnFinish { background: var(--accent); border-color: transparent; color: #fff; flex: 1.35; }
+  #controls button:disabled { opacity: .4; }
+
+  /* ---------- 提示条 ---------- */
+  #hint {
+    position: fixed; z-index: 11; left: 50%; transform: translateX(-50%);
+    top: calc(66px + var(--safe-t)); padding: 7px 14px; border-radius: 999px;
+    background: rgba(18,20,26,.7); border: 1px solid var(--stroke);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    font-size: 12px; font-weight: 500; white-space: nowrap; max-width: calc(100vw - 32px);
+    overflow: hidden; text-overflow: ellipsis; transition: opacity .3s, transform .3s;
+  }
+  #hint.warn { color: var(--warn); }
+  #hint.ok { color: var(--ok); }
+  #hint.hide { opacity: 0; transform: translate(-50%, -6px); }
+
+  /* ---------- 遮罩：权限 / 完成 ---------- */
+  #sheet {
+    position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 22px;
+    background: rgba(6,8,12,.86); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    text-align: center; transition: opacity .3s;
+  }
+  #sheet.hide { opacity: 0; pointer-events: none; }
+  #sheet .card { max-width: 360px; }
+  #sheet h1 { font-size: 19px; margin: 0 0 8px; letter-spacing: -.02em; }
+  #sheet p { color: var(--text-2); font-size: 13px; line-height: 1.75; margin: 0 0 20px; }
+  #sheet button {
+    height: 46px; padding: 0 24px; border-radius: 14px; border: none;
+    background: var(--accent); color: #fff; font: inherit; font-size: 14.5px; font-weight: 600;
+  }
+  #sheet .spin {
+    width: 30px; height: 30px; margin: 0 auto 16px; border-radius: 50%;
+    border: 2.5px solid rgba(255,255,255,.18); border-top-color: var(--accent);
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  .steps-mini { text-align: left; font-size: 12.5px; color: var(--text-2); line-height: 2; margin: 0 0 20px; }
+  .steps-mini b { color: var(--text); }
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="work"></canvas>
+
+<div id="top" class="glass">
+  <div class="t"><b>Spatial Studio 3D</b><span id="devLabel">正在请求相机权限…</span></div>
+  <div class="chip"><i class="dot" id="wsDot"></i><span id="wsText">连接中</span></div>
+</div>
+
+<div id="hint" class="hide"></div>
+<div id="reticle"></div>
+
+<div id="left">
+  <div class="meter glass">
+    <label><span>画面清晰度</span><b id="sharpVal">—</b></label>
+    <div class="track"><div class="fill" id="sharpFill"></div></div>
+  </div>
+  <select id="lensSelect" class="glass" title="切换镜头"></select>
+</div>
+
+<div id="ring">
+  <svg width="76" height="76" viewBox="0 0 76 76">
+    <circle cx="38" cy="38" r="33" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="5"/>
+    <circle id="ringArc" cx="38" cy="38" r="33" fill="none" stroke="#4d8dff" stroke-width="5"
+            stroke-linecap="round" stroke-dasharray="207.3" stroke-dashoffset="207.3"/>
+  </svg>
+  <div class="num"><div><span id="ringNum">0</span><small id="ringSub">/ 65 帧</small></div></div>
+</div>
+
+<div id="thumbs"></div>
+
+<div id="controls">
+  <button id="btnStart">开始扫描</button>
+  <button id="btnFinish" disabled>完成并建模</button>
+</div>
+
+<div id="sheet">
+  <div class="card">
+    <div class="spin" id="sheetSpin"></div>
+    <h1>准备扫描</h1>
+    <p id="sheetMsg">首次使用请允许相机权限。<br />建议横握手机、锁定对焦与曝光。</p>
+    <div class="steps-mini">
+      <b>1.</b> 站在房间一角，对准墙面<br />
+      <b>2.</b> 绕房间慢慢走一圈（约 30 秒）<br />
+      <b>3.</b> 攒够 65 帧后点「完成并建模」
+    </div>
+    <button id="sheetBtn">我已准备好</button>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+   手机端零安装推流
+   ===================================================================== */
+const $ = (id) => document.getElementById(id);
+const TARGET_DEFAULT = 65;
+const SEND_INTERVAL_MS = 130;      // ~7.7 fps 推流，足够筛帧又不卡网络
+
+const S = {
+  stream: null, ws: null, wsReady: false,
+  devices: [], lensIdx: 0,
+  capturing: false, finished: false,
+  accepted: 0, target: TARGET_DEFAULT,
+  lastSend: 0, sharp: 0,
+  sceneName: null,
+  retry: 0,
+};
+
+/* ---------------- 提示 ---------------- */
+let hintTimer = 0;
+function hint(text, kind = '', ms = 2200) {
+  const el = $('hint');
+  el.textContent = text;
+  el.className = kind + ' show';
+  clearTimeout(hintTimer);
+  if (ms) hintTimer = setTimeout(() => el.classList.add('hide'), ms);
+}
+
+/* ---------------- WebSocket ---------------- */
+function wsUrl() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${location.host}/ws/capture`;
+}
+
+function connectWs() {
+  if (S.ws && (S.ws.readyState === 0 || S.ws.readyState === 1)) return;
+  const ws = new WebSocket(wsUrl());
+  S.ws = ws;
+  ws.binaryType = 'arraybuffer';
+
+  ws.onopen = () => {
+    S.wsReady = true;
+    S.retry = 0;
+    $('wsDot').className = 'dot on busy';
+    $('wsText').textContent = '已连接';
+    sendJson({
+      type: 'hello',
+      device: navigator.userAgent.includes('Android') ? 'Android' : 'iOS/Other',
+      label: $('devLabel').textContent,
+      width: video.videoWidth, height: video.videoHeight,
+      target: S.target,
+    });
+  };
+  ws.onclose = () => {
+    S.wsReady = false;
+    $('wsDot').className = 'dot';
+    $('wsText').textContent = '断线重连…';
+    S.retry = Math.min(S.retry + 1, 6);
+    setTimeout(connectWs, 600 * S.retry);
+  };
+  ws.onerror = () => { try { ws.close(); } catch { } };
+  ws.onmessage = (ev) => {
+    let d;
+    try { d = JSON.parse(ev.data); } catch { return; }
+    if (d.type === 'ready' && d.status) {
+      if (d.status.scene) S.sceneName = d.status.scene;
+    }
+    if (d.type === 'started') {
+      S.sceneName = d.scene;
+      hint('扫描已开始，慢慢走动', 'ok');
+    }
+    if (d.type === 'frame_result') {
+      S.accepted = d.accepted_total ?? S.accepted;
+      S.target = d.target ?? S.target;
+      updateRing();
+      if (d.accepted) {
+        addThumb(d.thumb);
+        hint(d.message || '已捕获', 'ok', 1200);
+        buzz(12);
+      } else if (d.reason === 'BLURRY') {
+        hint(d.message || '画面偏糊，放慢一点', 'warn', 1400);
+      } else if (d.reason === 'STATIC') {
+        hint(d.message || '继续走动一点', 'warn', 1400);
+      }
+    }
+    if (d.type === 'finishing') {
+      hint('已提交，正在解算位姿…', 'ok', 4000);
+    }
+    if (d.type === 'error') {
+      hint(d.message || '服务端报错', 'warn', 3200);
+    }
+  };
+}
+
+function sendJson(obj) {
+  if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(obj));
+}
+
+/* ---------------- 相机 ---------------- */
+const video = $('cam');
+const work = $('work');
+const wctx = work.getContext('2d', { willReadFrequently: true });
+
+function stopStream() {
+  S.stream?.getTracks().forEach((t) => t.stop());
+  S.stream = null;
+}
+
+async function listCameras() {
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    S.devices = all.filter((d) => d.kind === 'videoinput');
+  } catch { S.devices = []; }
+}
+
+/** 超广角启发式：0.5x / ultra / wide 关键词优先，其次按"后置 + 索引靠后" */
+function pickUltraWide() {
+  if (!S.devices.length) return null;
+  const back = S.devices.filter((d) => /back|rear|后|environment/i.test(d.label) || !d.label);
+  const pool = back.length ? back : S.devices;
+  const hit = pool.find((d) => /0\.5|ultra|广角|wide\s*angle|超广/i.test(d.label));
+  if (hit) return hit;
+  return pool[0];
+}
+
+async function startCamera(deviceId) {
+  stopStream();
+  const constraints = {
+    audio: false,
+    video: deviceId
+      ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+      : { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+  };
+  try {
+    S.stream = await navigator.mediaDevices.getUserMedia(constraints);
+  } catch (e) {
+    // 1080p 拿不到就降级
+    try {
+      S.stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'environment' },
+      });
+    } catch (e2) {
+      $('sheetMsg').innerHTML = '无法访问相机。<br />请确认：① 已用 <b>https</b> 打开本页；② 已允许相机权限。';
+      $('sheetSpin').style.display = 'none';
+      return false;
+    }
+  }
+  video.srcObject = S.stream;
+  await video.play().catch(() => { });
+  const track = S.stream.getVideoTracks()[0];
+  const settings = track.getSettings ? track.getSettings() : {};
+  $('devLabel').textContent =
+    `${track.label || '相机'} · ${settings.width || video.videoWidth}×${settings.height || video.videoHeight}`;
+
+  // 尽量锁 AF/AE，扫描期间曝光恒定
+  try {
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    const adv = [];
+    if (caps.focusMode && caps.focusMode.includes('continuous')) adv.push({ focusMode: 'continuous' });
+    if (caps.exposureMode && caps.exposureMode.includes('continuous')) adv.push({ exposureMode: 'continuous' });
+    if (caps.whiteBalanceMode && caps.whiteBalanceMode.includes('continuous')) adv.push({ whiteBalanceMode: 'continuous' });
+    if (adv.length) await track.applyConstraints({ advanced: adv });
+  } catch { }
+
+  work.width = 1280;
+  work.height = Math.round(1280 * (video.videoHeight || 720) / (video.videoWidth || 1280));
+  return true;
+}
+
+function fillLensSelect() {
+  const sel = $('lensSelect');
+  sel.innerHTML = '';
+  const best = pickUltraWide();
+  S.devices.forEach((d, i) => {
+    const opt = document.createElement('option');
+    opt.value = d.deviceId;
+    const name = d.label || `镜头 ${i + 1}`;
+    opt.textContent = (best && d.deviceId === best.deviceId ? '★ ' : '') + name.replace(/\(.*?\)/g, '').slice(0, 22);
+    sel.appendChild(opt);
+  });
+  if (best) {
+    sel.value = best.deviceId;
+    S.lensIdx = S.devices.findIndex((d) => d.deviceId === best.deviceId);
+  }
+}
+
+/* ---------------- 清晰度 + 推流 ---------------- */
+function measureSharpness() {
+  if (!video.videoWidth) return 0;
+  const w = 160, h = Math.max(90, Math.round(160 * video.videoHeight / video.videoWidth));
+  if (work.width < w) { work.width = w; work.height = h; }
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(video, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data;
+  let sum = 0;
+  // 简化拉普拉斯：与右/下邻居的二阶差分绝对值之和
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = (y * w + x) * 4;
+      const g = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      const gl = d[i - 4] * 0.299 + d[i - 3] * 0.587 + d[i - 2] * 0.114;
+      const gr = d[i + 4] * 0.299 + d[i + 5] * 0.587 + d[i + 6] * 0.114;
+      const gu = d[i - w * 4] * 0.299 + d[i - w * 4 + 1] * 0.587 + d[i - w * 4 + 2] * 0.114;
+      const gd = d[i + w * 4] * 0.299 + d[i + w * 4 + 1] * 0.587 + d[i + w * 4 + 2] * 0.114;
+      sum += Math.abs(4 * g - gl - gr - gu - gd);
+    }
+  }
+  return sum / (w * h);
+}
+
+let sharpTimer = 0;
+function updateSharpness() {
+  const v = measureSharpness();
+  S.sharp = v;
+  const pct = Math.max(0, Math.min(100, (v / 26) * 100));
+  $('sharpFill').style.width = `${pct}%`;
+  $('sharpFill').style.background = pct > 55 ? 'var(--ok)' : pct > 25 ? 'var(--warn)' : 'var(--err)';
+  $('sharpVal').textContent = pct > 55 ? '清晰' : pct > 25 ? '一般' : '偏糊';
+}
+
+function pushFrame(now) {
+  if (!S.capturing || !S.wsReady || !video.videoWidth) return;
+  if (now - S.lastSend < SEND_INTERVAL_MS) return;
+  S.lastSend = now;
+
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const scale = Math.min(1, 1280 / Math.max(vw, vh));
+  const w = Math.round(vw * scale), h = Math.round(vh * scale);
+  if (work.width !== w) { work.width = w; work.height = h; }
+  wctx.drawImage(video, 0, 0, w, h);
+  work.toBlob((blob) => {
+    if (!blob || !S.ws || S.ws.readyState !== 1) return;
+    blob.arrayBuffer().then((buf) => {
+      try { S.ws.send(buf); } catch { }
+    });
+  }, 'image/jpeg', 0.86);
+}
+
+/* ---------------- UI ---------------- */
+function updateRing() {
+  const r = 33, C = 2 * Math.PI * r;
+  const p = Math.min(1, S.accepted / Math.max(S.target, 1));
+  $('ringArc').style.strokeDashoffset = String(C * (1 - p));
+  $('ringArc').setAttribute('stroke', p >= 1 ? '#34d399' : '#4d8dff');
+  $('ringNum').textContent = S.accepted;
+  $('ringSub').textContent = `/ ${S.target} 帧`;
+  $('btnFinish').disabled = S.accepted < 8;
+}
+
+function addThumb(dataUri) {
+  if (!dataUri) return;
+  const img = document.createElement('img');
+  img.src = dataUri;
+  const box = $('thumbs');
+  box.appendChild(img);
+  while (box.children.length > 10) box.removeChild(box.firstChild);
+  box.scrollLeft = box.scrollWidth;
+}
+
+function buzz(ms) { try { navigator.vibrate?.(ms); } catch { } }
+
+$('btnStart').onclick = () => {
+  if (S.finished) return;
+  if (S.capturing) {
+    S.capturing = false;
+    $('btnStart').textContent = '继续扫描';
+    $('btnStart').classList.remove('rec');
+    sendJson({ type: 'pause' });
+    hint('已暂停', 'warn');
+    return;
+  }
+  S.capturing = true;
+  $('btnStart').textContent = '暂停';
+  $('btnStart').classList.add('rec');
+  sendJson({ type: 'start', target: S.target, scene: S.sceneName });
+  hint('开始扫描，绕房间慢走一圈', 'ok');
+  buzz(20);
+};
+
+$('btnFinish').onclick = () => {
+  if (S.accepted < 8) { hint('至少需要 8 帧', 'warn'); return; }
+  S.capturing = false;
+  S.finished = true;
+  $('btnStart').disabled = true;
+  $('btnFinish').disabled = true;
+  sendJson({ type: 'finish', steps: 20000 });
+
+  $('sheet').classList.remove('hide');
+  $('sheetSpin').style.display = 'block';
+  $('sheet').querySelector('h1').textContent = '正在建模';
+  $('sheetMsg').innerHTML =
+    `已提交 <b>${S.accepted}</b> 帧。<br />电脑正在解算位姿并唤醒 AMD 显卡训练，<br />大约需要几分钟，可以先把手机放下。`;
+  $('sheetBtn').textContent = '回到电脑查看';
+  $('sheetBtn').onclick = () => {
+    $('sheet').classList.add('hide');
+    hint('进度请看电脑端工作台', 'ok', 4000);
+  };
+};
+
+$('lensSelect').onchange = async (e) => {
+  const id = e.target.value;
+  const ok = await startCamera(id);
+  if (ok) hint('镜头已切换', 'ok');
+};
+
+/* ---------------- 启动 ---------------- */
+async function boot() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    $('sheetMsg').innerHTML = '当前浏览器不支持相机。<br />请用 Chrome / Edge / Safari 并通过 <b>https</b> 打开。';
+    $('sheetSpin').style.display = 'none';
+    return;
+  }
+  if (!window.isSecureContext) {
+    hint('非安全上下文，相机可能被拒绝', 'warn', 0);
+  }
+
+  const ok = await startCamera(null);
+  await listCameras();
+  if (S.devices.length) { fillLensSelect(); }
+  if (ok) {
+    $('sheet').classList.add('hide');
+    $('sheetBtn').onclick = () => $('sheet').classList.add('hide');
+  }
+
+  // 有权限后重新枚举一次（此时 label 才有内容）
+  setTimeout(async () => {
+    await listCameras();
+    fillLensSelect();
+    const best = pickUltraWide();
+    if (best && S.stream) {
+      const cur = S.stream.getVideoTracks()[0];
+      if (cur && best.label && cur.label !== best.label) {
+        hint('检测到超广角镜头，可点左下角切换', 'ok', 4000);
+      }
+    }
+  }, 1200);
+
+  connectWs();
+  updateRing();
+
+  let raf = 0;
+  const loop = (t) => {
+    pushFrame(t);
+    if (!sharpTimer || t - sharpTimer > 260) { sharpTimer = t; updateSharpness(); }
+    raf = requestAnimationFrame(loop);
+  };
+  raf = requestAnimationFrame(loop);
+
+  // 保活：手机息屏或切后台后，WS 可能被系统断掉
+  setInterval(() => sendJson({ type: 'ping' }), 15000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') connectWs();
+  });
+}
+
+boot();
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.SpatialCapture" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#08090C</item>
+        <item name="android:navigationBarColor">#08090C</item>
+        <item name="android:windowBackground">#08090C</item>
+    </style>
+</resources>
