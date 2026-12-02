@@ -1,0 +1,31 @@
+# Spatial Studio 3D · 运行时依赖
+# 实测环境：Windows 11 + Python 3.12.10（3.10 以下不支持）
+#
+# 安装：pip install -r requirements.txt
+# 绿色工具链（COLMAP / Brush / FFmpeg / Node / splat-transform）不在 pip 里，
+# 装完这份再跑一次 python setup_tools.py。
+
+# ---- 服务端 ----
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9      # /api/upload-video 的 multipart 解析
+websockets>=12               # /ws/studio 与 /ws/capture
+requests>=2.31               # setup_tools.py 下载工具链
+
+# ---- 桌面壳 / 托盘 ----
+pywebview>=5.0               # Windows 下会自动拉起 pythonnet + WebView2
+pystray>=0.19
+pillow>=10.0                 # 托盘图标现画
+
+# ---- HTTPS 自签名证书（手机扫码必须，缺了 8443 起不来）----
+cryptography>=42
+
+# ---- 二维码 ----
+qrcode>=7.4
+
+# ---- 图像 / 数值 ----
+opencv-python>=4.9
+numpy>=1.26
+
+# ---- 局域网 IP 探测（排除 VMware / Radmin / Clash 虚拟网卡）----
+psutil>=5.9

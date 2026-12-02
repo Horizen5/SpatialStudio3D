@@ -110,6 +110,25 @@ def wait_http(url: str, timeout: float = 30.0) -> bool:
     return False
 
 
+def ensure_std_streams() -> None:
+    """补齐 stdout/stderr。
+
+    用 pythonw.exe 启动（无控制台）时 ``sys.stdout`` / ``sys.stderr`` 都是 ``None``，
+    uvicorn 的 ``logging.StreamHandler`` 往空流写会直接抛 ``AttributeError``，
+    整个服务线程静默死掉，表现就是托盘图标在但工作台永远打不开。
+    这里先把两个流指向 devnull，保证任何启动方式都不会因为日志而崩。
+    """
+    global _DEVNULL_STREAM
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    if _DEVNULL_STREAM is None:
+        _DEVNULL_STREAM = open(os.devnull, "w", encoding="utf-8", errors="replace")
+    if sys.stdout is None:
+        sys.stdout = _DEVNULL_STREAM
+    if sys.stderr is None:
+        sys.stderr = _DEVNULL_STREAM
+
+
 def start_server_thread() -> None:
     """在守护线程里跑 uvicorn；把 stdout/stderr 接到 devnull，避免任何控制台输出。"""
     if port_open(HTTP_PORT):
@@ -136,6 +155,7 @@ def start_server_thread() -> None:
 # 单实例
 # ---------------------------------------------------------------------------
 _SINGLETON_SOCKET: Optional[socket.socket] = None
+_DEVNULL_STREAM = None
 SINGLETON_PORT = 8756
 
 
@@ -252,7 +272,7 @@ class DesktopApp:
                 pass
 
     # -------------------------------------------------- 窗口
-    def create_window(self):
+    def create_window(self, hidden: bool = False):
         import webview
 
         url = BASE_URL + "/"
@@ -264,6 +284,7 @@ class DesktopApp:
             width=1280, height=820, min_size=(1024, 680),
             background_color="#F5F6F8",
             text_select=False,
+            hidden=hidden,
         )
         window.events.closing += self._on_closing
         self.window = window
@@ -281,6 +302,8 @@ class DesktopApp:
         return False  # 阻止真正关闭
 
     def show_window(self, query: str = "") -> None:
+        if self.window is None:
+            return
         try:
             if query:
                 self.window.load_url(BASE_URL + "/" + query)
@@ -323,14 +346,11 @@ class DesktopApp:
 
         self.start_tray()
 
-        if self.minimized:
-            # 开机自启：只留托盘，不打扰
-            while True:
-                time.sleep(3600)
-
         import webview
 
-        self.create_window()
+        # --minimized（开机自启）也要把窗口对象建出来，只是初始不显示。
+        # 否则 self.window 恒为 None，托盘「打开工作台」/「显示手机扫码」全部失效。
+        self.create_window(hidden=self.minimized)
         try:
             webview.start(debug=False, private_mode=False)
         finally:
@@ -353,6 +373,7 @@ def parse_args(argv: Optional[list] = None) -> argparse.Namespace:
 def main(argv: Optional[list] = None) -> int:
     args = parse_args(argv)
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_std_streams()
     make_icon()
 
     open_file = Path(args.file).resolve() if args.file else None
