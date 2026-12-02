@@ -132,7 +132,13 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onInfo(text: String) {
-            runOnUiThread { tvHint.text = text }
+            runOnUiThread {
+                tvHint.text = text
+                // 绑定失败时放开标志位：用户回前台 / 再点扫码会自动重试一次
+                if (text.startsWith("相机启动失败") || text.startsWith("相机服务不可用")) {
+                    cameraStarted = false
+                }
+            }
         }
     }
 
@@ -175,6 +181,13 @@ class MainActivity : ComponentActivity() {
         Pairing.parse(intent.data?.toString())?.let { connect(it) }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 用户可能刚从系统设置里手动开了权限再切回来：这里补一次，
+        // 画面立刻亮起，不用退出去重进
+        if (hasCameraPermission() && !cameraStarted) startCameraPreview()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         engine?.qrListener = null
@@ -210,8 +223,12 @@ class MainActivity : ComponentActivity() {
         // 版本号来自 build.gradle.kts 的 versionName，不在代码里写死
         tvVersion.text = "v${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE}"
 
+        // ★ 强制走 TextureView 渲染：SurfaceView 在小米 HyperOS / MIUI 的全屏沉浸
+        //   模式下经常打不出画面（黑屏，但 ImageAnalysis 还在正常跑），COMPATIBLE 最稳
+        previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
-        tvHint.maxLines = 2
+        // 绑定失败的原因要能看全，别被两行截断
+        tvHint.maxLines = 3
         tvHint.ellipsize = android.text.TextUtils.TruncateAt.END
     }
 

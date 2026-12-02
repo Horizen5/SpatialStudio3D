@@ -4,8 +4,8 @@ plugins {
 }
 
 // 版本号唯一来源：只改这两行，APK 内版本、桌面图标长按信息、导出文件名一起变。
-val appVersionName = "1.1.0"
-val appVersionCode = 2
+val appVersionName = "1.1.1"
+val appVersionCode = 3
 
 android {
     namespace = "com.spatialstudio.capture"

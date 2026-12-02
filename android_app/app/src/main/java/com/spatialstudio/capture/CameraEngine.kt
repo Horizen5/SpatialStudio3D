@@ -2,13 +2,10 @@ package com.spatialstudio.capture
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.util.Size
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
@@ -112,93 +109,80 @@ class CameraEngine(private val context: Context) {
     var locked: Boolean = false
         private set
 
-    // ---------------------------------------------------------------- 相机优选
-    @OptIn(ExperimentalCamera2Interop::class)
-    fun pickWidestBackCamera(): String? {
-        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        var best: Pair<String, Float>? = null
-        for (id in cm.cameraIdList) {
-            val ch = cm.getCameraCharacteristics(id)
-            val facing = ch.get(CameraCharacteristics.LENS_FACING)
-            if (facing != CameraCharacteristics.LENS_FACING_BACK) continue
-            val focals = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) ?: continue
-            val f = focals.minOrNull() ?: continue
-            val sensor = ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-            // 等效焦距 ≈ 焦距 / 传感器宽度：越小越广
-            val eq = if (sensor != null && sensor.width > 0f) f / sensor.width else f
-            val current = best
-            if (current == null || eq < current.second) best = id to eq
-        }
-        return best?.first
-    }
-
     // ---------------------------------------------------------------- 绑定
+    /**
+     * 绑定取景器。
+     *
+     * 这里刻意只用 `CameraSelector.DEFAULT_BACK_CAMERA`：
+     * 多摄机型上 CameraX 会自己挑逻辑后置相机，`zoomState` 原生就带 0.5x 那一档；
+     * 手动按物理 Camera2 ID 过滤在 HyperOS / 鸿蒙上很容易绑到一个没有预览流的
+     * 副摄上，直接黑屏甚至抛异常。
+     *
+     * 任何异常都不许静默吞掉：一律把 `e.message` 回给 UI 的 tv_quality_hint。
+     */
     @OptIn(ExperimentalCamera2Interop::class)
     fun start(owner: LifecycleOwner, previewView: PreviewView, listener: Listener) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            val p = try {
+                future.get()
+            } catch (e: Exception) {
+                Log.e(TAG, "相机服务不可用", e)
+                listener.onInfo("相机服务不可用：${e.message ?: e.javaClass.simpleName}")
+                return@addListener
+            }
+            provider = p
             try {
-                val p = future.get()
-                provider = p
+                // 先清掉旧绑定：避免上一个实例没释放导致的 "Camera is already in use"
                 p.unbindAll()
 
-                val cameraId = pickWidestBackCamera()
-                val selector = if (cameraId != null) {
-                    CameraSelector.Builder()
-                        .addCameraFilter { infos ->
-                            infos.filter { info ->
-                                runCatching {
-                                    info.getCameraIdCompat() == cameraId
-                                }.getOrDefault(false)
-                            }.ifEmpty { infos }
-                        }
-                        .build()
-                } else {
-                    CameraSelector.DEFAULT_BACK_CAMERA
-                }
-                lensLabel = cameraId ?: "默认后置"
+                lensLabel = "默认后置"
 
-                val previewBuilder = Preview.Builder()
-                    .setTargetResolution(Size(TARGET_W, TARGET_H))
-                val analysisBuilder = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(TARGET_W, TARGET_H))
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-
-                val analysis = analysisBuilder.build()
-                analysis.setAnalyzer(executor) { proxy ->
-                    handleFrame(proxy, listener)
-                }
-                imageAnalysis = analysis
-
-                // PreviewView 必须在绑定前拿到 surfaceProvider，否则取景器是黑的
-                val preview = previewBuilder.build().also {
+                // PreviewView 必须在绑定前拿到 surfaceProvider，否则取景器永远黑
+                val preview = Preview.Builder().build().also {
                     it.setSurfaceProvider(previewView.surfaceProvider)
                 }
+                // 分辨率交给 CameraX 自己按屏幕选，不写死宽高比（写死在某些机型会绑不上）
+                val analysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .build()
+                analysis.setAnalyzer(executor) { proxy -> handleFrame(proxy, listener) }
+                imageAnalysis = analysis
 
-                val cam = p.bindToLifecycle(owner, selector, preview, analysis)
+                val cam = p.bindToLifecycle(
+                    owner,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    analysis,
+                )
                 camera = cam
                 camera2Control = Camera2CameraControl.from(cam.cameraControl)
 
-                // 读取真实变焦能力（部分机型超广角是 0.5x，minZoomRatio 会 < 1）
+                // 绑定成功立刻压到物理最广：0.5x 超广角对 SfM 重叠度帮助最大。
+                // zoomState 在首帧之前可能是 null，这里一律兜底 1x，绝不 !!
+                val zoomState = cam.cameraInfo.zoomState.value
+                val minZoom = zoomState?.minZoomRatio ?: 1.0f
+                val maxZoom = zoomState?.maxZoomRatio ?: 1.0f
+                minZoomRatio = minZoom
+                maxZoomRatio = maxZoom
+                val target = minZoom.coerceIn(minZoom, maxZoom)
+                runCatching { cam.cameraControl.setZoomRatio(target) }
+                    .onFailure { Log.w(TAG, "初始变焦失败: ${it.message}") }
+                zoomRatio = target
+
                 cam.cameraInfo.zoomState.observe(owner) { zs ->
                     minZoomRatio = zs.minZoomRatio
                     maxZoomRatio = zs.maxZoomRatio
                     zoomRatio = zs.zoomRatio
-                    // ★ 第一次拿到变焦能力就压到物理最广：0.5x 超广角能大幅提高 SfM 重叠度
-                    if (!autoWidened) {
-                        autoWidened = true
-                        applyZoom(ultraWide)
-                    }
                     listener.onInfo(describeLens())
                 }
 
-                // 点击画面 = 对焦该点并锁定曝光（touch 由 Activity 接管，为了同步画对焦环）
                 listener.onInfo("镜头：$lensLabel ｜ 点画面锁定曝光")
             } catch (e: Exception) {
                 Log.e(TAG, "相机启动失败", e)
-                // 只给用户看人话，不要把 NPE 的 "null" 甩到界面上
-                listener.onInfo("相机未就绪：请确认已授权相机、且没有别的应用占着摄像头")
+                // 必须让用户看见原因，绝不能静默黑屏
+                listener.onInfo("相机启动失败：${e.message ?: e.javaClass.simpleName}")
             }
         }, mainExecutor)
     }
@@ -372,8 +356,3 @@ class CameraEngine(private val context: Context) {
         runCatching { imageAnalysis?.clearAnalyzer() }
     }
 }
-
-/** CameraX 1.4+ 的 CameraInfo 有 getCameraId()；用反射兜住老版本。 */
-private fun androidx.camera.core.CameraInfo.getCameraIdCompat(): String? = runCatching {
-    androidx.camera.core.CameraInfo::class.java.getMethod("getCameraId").invoke(this) as? String
-}.getOrNull()

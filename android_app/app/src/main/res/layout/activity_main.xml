@@ -17,6 +17,7 @@
         android:id="@+id/grid_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="@android:color/transparent"
         android:clickable="false" />
 
     <!-- 3. 点击屏幕对焦/曝光锁定提示框 -->
@@ -24,6 +25,7 @@
         android:id="@+id/focus_ring"
         android:layout_width="68dp"
         android:layout_height="68dp"
+        android:background="@android:color/transparent"
         android:visibility="gone" />
 
     <!-- 4. 顶部悬浮状态栏 -->
